@@ -167,24 +167,24 @@
             </span>
           </label>
 
-          <label>Barang datang
+          <label class="catField catIncoming">Barang datang
             <input id="fIncoming" class="angka" type="text" inputmode="numeric" pattern="[0-9.]*" autocomplete="off" value="0">
           </label>
           <div class="hint">Setelah laporan disimpan, Barang sisa otomatis menjadi Barang datang shift berikutnya.</div>
-          <label>Tambahan bahan datang
+          <label class="catField catAdditional">Tambahan bahan datang
             <input id="fAdditional" class="angka" type="text" inputmode="numeric" pattern="[0-9.]*" autocomplete="off" value="0">
           </label>
 
           <div class="grid2">
-            <label>Hasil produksi
+            <label class="catField catGood">Hasil produksi
               <input id="fGood" class="angka" type="text" inputmode="numeric" pattern="[0-9.]*" autocomplete="off" value="0">
             </label>
-            <label>Reject produksi
+            <label class="catField catReject">Reject produksi
               <input id="fReject" class="angka" type="text" inputmode="numeric" pattern="[0-9.]*" autocomplete="off" value="0">
             </label>
           </div>
 
-          <fieldset class="rejectBox">
+          <fieldset class="rejectBox catRejectBox">
             <legend>Fitur reject — keterangan reject</legend>
             <div id="rejectRows"></div>
             <button id="addRejectBtn" class="btn addReject" type="button">＋ Tambah keterangan reject</button>
@@ -194,7 +194,7 @@
             <p id="causeError" class="error" role="alert"></p>
           </fieldset>
 
-          <fieldset>
+          <fieldset class="catRejectBox">
             <legend>Foto reject (maksimal 10 per laporan)</legend>
             <div class="photoBtns">
               <label class="btn btn-big photoLabel">📷 Ambil foto
@@ -208,7 +208,7 @@
             <div id="photoPreview" class="photoGrid"></div>
           </fieldset>
 
-          <span class="label">Barang sisa</span>
+          <span class="label catLabel catRemaining">Barang sisa</span>
           <div id="sisaBox" class="sisaBox">
             <div id="fRemaining" class="sisaNum">0</div>
             <p id="sisaFormula" class="hint"></p>

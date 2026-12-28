@@ -808,22 +808,22 @@ function summaryHtml(subset, emptyText) {
   if (!subset.length) return `<p class="muted">${escapeHtml(emptyText)}</p>`;
   const s = summarize(subset);
   const causeRows = [...s.causeMap.entries()].sort((a, b) => b[1] - a[1])
-    .map(([cause, qty]) => `<tr><td>${escapeHtml(cause)}</td><td class="num">${fmtNum(qty)}</td></tr>`).join("");
+    .map(([cause, qty]) => `<tr><td>${escapeHtml(cause)}</td><td class="num numReject">${fmtNum(qty)}</td></tr>`).join("");
   const machineRows = [...s.machineMap.entries()].sort((a, b) => b[1].reject - a[1].reject)
-    .map(([machine, v]) => `<tr><td>${escapeHtml(machine)}</td><td class="num">${fmtNum(v.good)}</td><td class="num">${fmtNum(v.reject)}</td><td class="num">${fmtPct(v.good, v.reject)}</td></tr>`).join("");
+    .map(([machine, v]) => `<tr><td>${escapeHtml(machine)}</td><td class="num numGood">${fmtNum(v.good)}</td><td class="num numReject">${fmtNum(v.reject)}</td><td class="num numReject">${fmtPct(v.good, v.reject)}</td></tr>`).join("");
   const productRows = [...s.productMap.entries()].sort((a, b) => b[1].good + b[1].reject - (a[1].good + a[1].reject))
     .map(([product, v]) => `<button type="button" class="btn productBtn" data-product="${escapeHtml(product)}">📦 ${escapeHtml(product)} — hasil ${fmtNum(v.good)}, reject ${fmtNum(v.reject)} (${fmtPct(v.good, v.reject)}), ${v.count} laporan</button>`).join("");
   return `
     <div class="statGrid">
-      <div class="stat"><div class="cap">Hasil produksi</div><div class="num">${fmtNum(s.good)}</div></div>
-      <div class="stat"><div class="cap">Reject</div><div class="num">${fmtNum(s.reject)}</div></div>
-      <div class="stat"><div class="cap">Persen reject</div><div class="num">${fmtPct(s.good, s.reject)}</div></div>
+      <div class="stat statGood"><div class="cap">Hasil produksi</div><div class="num">${fmtNum(s.good)}</div></div>
+      <div class="stat statReject"><div class="cap">Reject</div><div class="num">${fmtNum(s.reject)}</div></div>
+      <div class="stat statReject"><div class="cap">Persen reject</div><div class="num">${fmtPct(s.good, s.reject)}</div></div>
       <div class="stat"><div class="cap">Jumlah laporan</div><div class="num">${fmtNum(s.count)}</div></div>
     </div>
     <table>
       <tr><th>Shift</th><th class="num">Hasil</th><th class="num">Reject</th><th class="num">% Reject</th></tr>
-      <tr><td>🌅 Pagi</td><td class="num">${fmtNum(s.byShift.pagi.good)}</td><td class="num">${fmtNum(s.byShift.pagi.reject)}</td><td class="num">${fmtPct(s.byShift.pagi.good, s.byShift.pagi.reject)}</td></tr>
-      <tr><td>🌙 Malam</td><td class="num">${fmtNum(s.byShift.malam.good)}</td><td class="num">${fmtNum(s.byShift.malam.reject)}</td><td class="num">${fmtPct(s.byShift.malam.good, s.byShift.malam.reject)}</td></tr>
+      <tr><td>🌅 Pagi</td><td class="num numGood">${fmtNum(s.byShift.pagi.good)}</td><td class="num numReject">${fmtNum(s.byShift.pagi.reject)}</td><td class="num numReject">${fmtPct(s.byShift.pagi.good, s.byShift.pagi.reject)}</td></tr>
+      <tr><td>🌙 Malam</td><td class="num numGood">${fmtNum(s.byShift.malam.good)}</td><td class="num numReject">${fmtNum(s.byShift.malam.reject)}</td><td class="num numReject">${fmtPct(s.byShift.malam.good, s.byShift.malam.reject)}</td></tr>
     </table>
     <h3>Rincian penyebab reject</h3>
     <p class="muted">Sudah dirinci ${fmtNum(s.detailed)} dari ${fmtNum(s.reject)} reject${s.reject > s.detailed ? ` — belum dirinci ${fmtNum(s.reject - s.detailed)}` : ""}.</p>
@@ -940,16 +940,16 @@ function reportCardHtml(r) {
       <div>Jenis bahan<b>${escapeHtml(r.material_type || "-")}</b></div>
       <div>Jenis lem<b>${escapeHtml(r.glue_type || "-")}</b></div>
       <div>Suhu lem<b>${fmtNum(r.glue_temperature)} °C</b></div>
-      <div>Barang datang<b>${fmtNum(r.incoming_qty)}</b></div>
-      <div>Tambahan bahan datang<b>${fmtNum(r.additional_qty)}</b></div>
-      <div>Hasil produksi<b>${fmtNum(r.good_qty)}</b></div>
-      <div>Reject produksi<b>${fmtNum(r.reject_qty)}</b></div>
-      <div>% Reject<b>${fmtPct(r.good_qty, r.reject_qty)}</b></div>
-      <div>Barang sisa<b>${fmtNum(r.remaining_qty)}</b></div>
+      <div class="kvCat kvIncoming">Barang datang<b>${fmtNum(r.incoming_qty)}</b></div>
+      <div class="kvCat kvAdditional">Tambahan bahan datang<b>${fmtNum(r.additional_qty)}</b></div>
+      <div class="kvCat kvGood">Hasil produksi<b>${fmtNum(r.good_qty)}</b></div>
+      <div class="kvCat kvReject">Reject produksi<b>${fmtNum(r.reject_qty)}</b></div>
+      <div class="kvCat kvReject">% Reject<b>${fmtPct(r.good_qty, r.reject_qty)}</b></div>
+      <div class="kvCat kvRemaining">Barang sisa<b>${fmtNum(r.remaining_qty)}</b></div>
       <div>Tambahan berikutnya<b>${r.has_next_additional ? "Ada" : "Tidak ada"}</b></div>
       <div>Status<b>${done ? "Selesai" : "Berjalan"}</b></div>
     </div>
-    <div><strong>Keterangan reject</strong> <span class="muted">(dirinci ${fmtNum(detailed)} dari ${fmtNum(r.reject_qty)}${r.reject_qty > detailed ? `, belum dirinci ${fmtNum(r.reject_qty - detailed)}` : ""})</span></div>
+    <div class="rejectCaption"><strong>Keterangan reject</strong> <span class="muted">(dirinci ${fmtNum(detailed)} dari ${fmtNum(r.reject_qty)}${r.reject_qty > detailed ? `, belum dirinci ${fmtNum(r.reject_qty - detailed)}` : ""})</span></div>
     <div class="causeTags">${causeTags}</div>
     ${r.notes ? `<p>📝 ${escapeHtml(r.notes)}</p>` : ""}
     ${photoHtml ? `<div class="photoGrid">${photoHtml}</div>` : ""}
