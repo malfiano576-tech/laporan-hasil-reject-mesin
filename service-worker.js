@@ -1,7 +1,7 @@
 // Service worker hanya menyimpan "app shell" (tampilan aplikasi).
 // Data laporan, foto, token login, dan semua permintaan ke Supabase
 // TIDAK PERNAH disimpan di cache.
-const CACHE_NAME = "monitoring-folder-glue-shell-v7";
+const CACHE_NAME = "monitoring-folder-glue-shell-v8";
 const APP_SHELL = [
   "./",
   "./index.html",
@@ -42,9 +42,9 @@ self.addEventListener("fetch", (event) => {
   }
 
   // config.js selalu ambil versi terbaru dari jaringan supaya perubahan
-  // konfigurasi langsung terpakai.
+  // konfigurasi langsung terpakai, dan tidak pernah disimpan di cache.
   if (url.pathname.endsWith("/config.js")) {
-    event.respondWith(fetch(event.request));
+    event.respondWith(fetch(event.request.url, { cache: "no-store" }));
     return;
   }
 
@@ -53,6 +53,39 @@ self.addEventListener("fetch", (event) => {
     shellPaths.includes(url.pathname) || event.request.mode === "navigate";
   if (!isShell) return;
 
+  // Navigasi/index.html: network-first. Ambil tampilan terbaru dulu
+  // (lewati cache HTTP) supaya pembaruan cepat sampai ke HP, simpan
+  // salinannya ke cache, dan pakai cache hanya bila offline/gagal.
+  const isNavigation =
+    event.request.mode === "navigate" ||
+    url.pathname.endsWith("/") ||
+    url.pathname.endsWith("/index.html");
+  if (isNavigation) {
+    event.respondWith(
+      fetch(event.request.url, { cache: "no-store", credentials: "same-origin" })
+        .then((response) => {
+          if (response.ok) {
+            const copy = response.clone();
+            caches.open(CACHE_NAME).then((cache) => {
+              cache.put(event.request, copy.clone());
+              cache.put("./index.html", copy);
+            });
+          }
+          return response;
+        })
+        .catch(async () => {
+          const cached =
+            (await caches.match(event.request, { ignoreSearch: true })) ||
+            (await caches.match("./index.html"));
+          if (cached) return cached;
+          throw new Error("Offline dan index.html belum ada di cache");
+        })
+    );
+    return;
+  }
+
+  // Aset shell lain (styles.css, app.js, manifest, ikon):
+  // stale-while-revalidate — tampil cepat dari cache, perbarui di belakang.
   event.respondWith(
     caches.match(event.request, { ignoreSearch: true }).then((cached) => {
       const network = fetch(event.request)
@@ -63,7 +96,7 @@ self.addEventListener("fetch", (event) => {
           }
           return response;
         })
-        .catch(() => cached || caches.match("./index.html"));
+        .catch(() => cached);
       return cached || network;
     })
   );
