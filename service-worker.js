@@ -1,7 +1,7 @@
 // Service worker hanya menyimpan "app shell" (tampilan aplikasi).
 // Data laporan, foto, token login, dan semua permintaan ke Supabase
 // TIDAK PERNAH disimpan di cache.
-const CACHE_NAME = "monitoring-folder-glue-shell-v8";
+const CACHE_NAME = "monitoring-folder-glue-shell-v9";
 const APP_SHELL = [
   "./",
   "./index.html",
@@ -13,10 +13,24 @@ const APP_SHELL = [
   "./icon-maskable-512.png",
   "./apple-touch-icon.png",
 ];
+// Aset inti yang harus selalu seversi: diambil network-first agar
+// index/app.js/styles/manifest tidak tercampur versi lama dari cache.
+const CORE_SHELL = ["./", "./index.html", "./styles.css", "./app.js", "./manifest.webmanifest"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL))
+    caches.open(CACHE_NAME).then((cache) =>
+      Promise.all(
+        APP_SHELL.map((path) =>
+          fetch(path, { cache: "no-store", credentials: "same-origin" })
+            .then((response) => {
+              if (response.ok) return cache.put(path, response);
+              return undefined;
+            })
+            .catch(() => undefined)
+        )
+      )
+    )
   );
   self.skipWaiting();
 });
@@ -49,18 +63,18 @@ self.addEventListener("fetch", (event) => {
   }
 
   const shellPaths = APP_SHELL.map((p) => new URL(p, self.location.href).pathname);
+  const corePaths = CORE_SHELL.map((p) => new URL(p, self.location.href).pathname);
   const isShell =
     shellPaths.includes(url.pathname) || event.request.mode === "navigate";
   if (!isShell) return;
 
-  // Navigasi/index.html: network-first. Ambil tampilan terbaru dulu
-  // (lewati cache HTTP) supaya pembaruan cepat sampai ke HP, simpan
-  // salinannya ke cache, dan pakai cache hanya bila offline/gagal.
-  const isNavigation =
-    event.request.mode === "navigate" ||
-    url.pathname.endsWith("/") ||
-    url.pathname.endsWith("/index.html");
-  if (isNavigation) {
+  // App shell inti (navigasi/index, app.js, styles.css, manifest):
+  // network-first dengan no-store. Ambil versi terbaru dulu supaya
+  // semuanya seversi, simpan salinannya ke cache, dan pakai cache
+  // hanya bila offline/gagal.
+  const isCore =
+    event.request.mode === "navigate" || corePaths.includes(url.pathname);
+  if (isCore) {
     event.respondWith(
       fetch(event.request.url, { cache: "no-store", credentials: "same-origin" })
         .then((response) => {
@@ -68,7 +82,13 @@ self.addEventListener("fetch", (event) => {
             const copy = response.clone();
             caches.open(CACHE_NAME).then((cache) => {
               cache.put(event.request, copy.clone());
-              cache.put("./index.html", copy);
+              if (
+                event.request.mode === "navigate" ||
+                url.pathname.endsWith("/") ||
+                url.pathname.endsWith("/index.html")
+              ) {
+                cache.put("./index.html", copy);
+              }
             });
           }
           return response;
@@ -76,16 +96,18 @@ self.addEventListener("fetch", (event) => {
         .catch(async () => {
           const cached =
             (await caches.match(event.request, { ignoreSearch: true })) ||
-            (await caches.match("./index.html"));
+            (event.request.mode === "navigate"
+              ? await caches.match("./index.html")
+              : undefined);
           if (cached) return cached;
-          throw new Error("Offline dan index.html belum ada di cache");
+          throw new Error("Offline dan aset belum ada di cache");
         })
     );
     return;
   }
 
-  // Aset shell lain (styles.css, app.js, manifest, ikon):
-  // stale-while-revalidate — tampil cepat dari cache, perbarui di belakang.
+  // Ikon: stale-while-revalidate — tampil cepat dari cache,
+  // perbarui di belakang.
   event.respondWith(
     caches.match(event.request, { ignoreSearch: true }).then((cached) => {
       const network = fetch(event.request)
