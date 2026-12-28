@@ -185,6 +185,20 @@ function configReady() {
   );
 }
 
+function withTimeout(promise, ms) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error("timeout")), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+function showLoginWithError(message) {
+  // Form Masuk/Daftar sudah tampil dari HTML; kegagalan init/session
+  // tidak boleh membuat halaman kosong.
+  showOnly("loginBox");
+  if (message) $("loginError").textContent = message;
+}
+
 async function init() {
   renderRejectRows();
   renderRememberedGoods();
@@ -192,23 +206,58 @@ async function init() {
   setNextAdditional(false);
   $("fDate").value = jakartaToday();
   updateFormCalc();
+  showOnly("loginBox");
 
   if (!configReady() || !window.supabase) {
     $("setupBox").classList.remove("hidden");
+    showLoginWithError(
+      "Aplikasi belum tersambung ke database. Periksa koneksi internet, lalu muat ulang halaman ini."
+    );
     return;
   }
-  supabaseClient = window.supabase.createClient(
-    window.APP_CONFIG.SUPABASE_URL,
-    window.APP_CONFIG.SUPABASE_ANON_KEY
-  );
+  try {
+    supabaseClient = window.supabase.createClient(
+      window.APP_CONFIG.SUPABASE_URL,
+      window.APP_CONFIG.SUPABASE_ANON_KEY
+    );
+  } catch (_) {
+    showLoginWithError(
+      "Gagal menyambungkan aplikasi ke database. Periksa koneksi internet, lalu muat ulang halaman ini."
+    );
+    return;
+  }
 
   if (window.location.hash.includes("type=recovery")) recoveryMode = true;
-  const { data } = await supabaseClient.auth.getSession();
-  await handleSession(data.session);
   supabaseClient.auth.onAuthStateChange(async (event, session) => {
     if (event === "PASSWORD_RECOVERY") recoveryMode = true;
-    await handleSession(session);
+    try {
+      await withTimeout(handleSession(session), 10000);
+    } catch (_) {
+      if ($("appBox").classList.contains("hidden") &&
+          $("pendingBox").classList.contains("hidden") &&
+          $("recoveryBox").classList.contains("hidden")) {
+        showLoginWithError(
+          "Memeriksa sesi masuk terlalu lama. Periksa koneksi internet, lalu coba masuk lagi."
+        );
+      }
+    }
   });
+  try {
+    const { data, error } = await withTimeout(
+      supabaseClient.auth.getSession(),
+      8000
+    );
+    if (error) throw error;
+    await withTimeout(handleSession(data.session), 10000);
+  } catch (_) {
+    if ($("appBox").classList.contains("hidden") &&
+        $("pendingBox").classList.contains("hidden") &&
+        $("recoveryBox").classList.contains("hidden")) {
+      showLoginWithError(
+        "Memeriksa sesi masuk gagal atau terlalu lama. Periksa koneksi internet, lalu coba masuk lagi."
+      );
+    }
+  }
 }
 
 function showOnly(boxId) {
@@ -1547,4 +1596,8 @@ $("modalDelete").addEventListener("click", async () => {
   renderPhotoPreview();
 });
 
-init();
+init().catch(() => {
+  showLoginWithError(
+    "Aplikasi gagal dimuat. Periksa koneksi internet, lalu muat ulang halaman ini."
+  );
+});
