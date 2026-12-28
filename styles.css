@@ -17,7 +17,6 @@ body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;b
 .card h2{margin-top:0;font-size:1.12rem;letter-spacing:-.01em}
 .card h3{margin:16px 0 6px}
 .warn{border-color:#f59e0b;background:#fffbeb}
-.installHelp summary{cursor:pointer;padding:2px 0}
 label,.label{display:block;font-weight:650;margin:10px 0}
 input,textarea,select{width:100%;margin-top:6px;padding:13px;border:1.5px solid var(--line);border-radius:12px;font-size:1rem;background:#fff;color:var(--text)}
 input:focus,textarea:focus,select:focus{outline:3px solid rgba(249,115,22,.25);border-color:var(--orange)}

@@ -20,7 +20,6 @@ let causes = [];
 let photos = []; // metadata + signedUrl
 let selectedShift = "pagi";
 let period = "today";
-let deferredInstallPrompt = null;
 let draftPhotos = []; // {blob, url}
 let modalPhotos = [];
 let modalIndex = 0;
@@ -128,19 +127,8 @@ function tickClock() {
 setInterval(tickClock, 1000);
 tickClock();
 
-// ---------- Instal PWA ----------
-window.addEventListener("beforeinstallprompt", (event) => {
-  event.preventDefault();
-  deferredInstallPrompt = event;
-  $("installBtn").classList.remove("hidden");
-});
-$("installBtn").addEventListener("click", async () => {
-  if (!deferredInstallPrompt) return;
-  deferredInstallPrompt.prompt();
-  await deferredInstallPrompt.userChoice;
-  deferredInstallPrompt = null;
-  $("installBtn").classList.add("hidden");
-});
+// PWA tetap bisa diinstal lewat menu browser (Chrome/Safari);
+// manifest + service worker di bawah yang mengurusnya.
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => {
     navigator.serviceWorker.register("service-worker.js").catch(() => {});
@@ -227,8 +215,6 @@ function showOnly(boxId) {
   for (const id of ["loginBox", "pendingBox", "recoveryBox", "appBox"]) {
     $(id).classList.toggle("hidden", id !== boxId);
   }
-  // Panduan instal hanya tampil sebelum login, supaya tidak makan tempat.
-  $("installHelp").classList.toggle("hidden", boxId !== "loginBox");
 }
 function clearReportData() {
   reports = [];

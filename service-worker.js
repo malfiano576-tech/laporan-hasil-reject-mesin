@@ -1,7 +1,7 @@
 // Service worker hanya menyimpan "app shell" (tampilan aplikasi).
 // Data laporan, foto, token login, dan semua permintaan ke Supabase
 // TIDAK PERNAH disimpan di cache.
-const CACHE_NAME = "monitoring-folder-glue-shell-v6";
+const CACHE_NAME = "monitoring-folder-glue-shell-v7";
 const APP_SHELL = [
   "./",
   "./index.html",
