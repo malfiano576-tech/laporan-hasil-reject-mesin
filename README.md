@@ -1,7 +1,9 @@
-# Laporan Hasil dan Reject Mesin — PWA
+# MONITORING FOLDER GLUE — PWA
 
 Aplikasi web yang bisa **diinstal di Android dan iPhone** (PWA), untuk operator
-shift pagi dan malam mencatat hasil bagus, reject beserta penyebabnya, dan foto.
+shift pagi dan malam mencatat barang, jenis bahan, jenis lem, suhu lem,
+barang datang, tambahan bahan, hasil produksi, reject beserta keterangannya,
+dan foto reject.
 Semua operator memakai database yang sama, jadi data shift pagi dan malam
 langsung terkumpul di satu tempat dan bisa dicari lagi (misalnya produk
 "hungry" 2 bulan lalu).
@@ -55,6 +57,15 @@ setelah login sebagai pengguna disetujui, lewat tautan sementara/signed URL).
    - email lain → **operator + menunggu persetujuan (pending)**.
 
 Jalankan skema ini **sebelum** siapa pun mendaftar di aplikasi.
+
+> **Database yang sudah jalan (project FOLDER GLUE):** sebelum/saat deploy
+> versi MONITORING FOLDER GLUE, jalankan
+> `migration-monitoring-folder-glue.sql` sekali di SQL Editor. Migration itu
+> idempoten dan non-destruktif: hanya menambah kolom barang/jenis bahan/
+> jenis lem/suhu lem/barang datang/tambahan/status/anti-dobel ke tabel
+> `reports`, mengisi nilai aman untuk laporan lama, dan menegaskan ulang
+> aturan hapus hanya admin. Data, akun, laporan, dan foto lama tidak dihapus.
+> Tanpa migration ini, aplikasi baru tidak bisa menyimpan laporan baru.
 
 ## 3. Nyalakan pendaftaran + konfirmasi email (WAJIB)
 
@@ -186,25 +197,36 @@ terbatas daripada Android — aplikasi ini tidak membutuhkannya.
 ## 10. Cara pakai singkat
 
 1. Instal aplikasi, daftar memakai email sendiri, konfirmasi email, masuk,
-   dan tunggu disetujui admin. Setelah disetujui, aplikasi langsung terbuka.
-2. Ketuk shift **PAGI** atau **MALAM**, isi mesin, produk, hasil bagus,
-   reject, dan sisa belum selesai. Nama operator terisi otomatis dari login.
-3. Ketuk penyebab reject, lalu **isi jumlahnya** (wajib). Sisa reject yang
-   belum dirinci ditampilkan; total rincian tidak boleh melebihi reject.
-4. Tambahkan foto lewat **Ambil foto** atau **Dari galeri** (maksimal 10
-   per laporan). Foto laporan yang sudah ada langsung tersimpan saat
-   dipilih; foto laporan baru menempel saat laporan disimpan.
-5. **Ringkasan** hari ini / 7 hari / 30 hari menampilkan hasil bagus,
-   reject, persen reject per shift, rincian penyebab, reject per mesin,
-   dan ringkasan per produk (ketuk nama produk untuk mencari).
-6. **Cari data lama**: ketik nama produk (misalnya `hungry`), pilih rentang
-   tanggal, atau ketuk **2 bulan** / **Semua waktu**.
-7. Operator bisa menambah dan memperbaiki laporannya sendiri, tetapi
-   **tidak bisa menghapus laporan atau foto siapa pun, termasuk miliknya
-   sendiri**. Hanya admin yang bisa menghapus. Aturan ini ditegakkan di
-   RLS Supabase dan policy Storage, bukan hanya tombol Hapus yang
-   disembunyikan — percobaan hapus langsung lewat API oleh operator akan
-   ditolak/tidak menghapus baris apa pun.
+   dan tunggu disetujui admin. Setelah disetujui, menu langsung tampil;
+   data terbaru dimuat di belakang dan refresh latar tidak menghilangkan
+   isian yang sedang diketik.
+2. Isi berurutan: shift **pagi/malam**, nama **operator** (manual tiap
+   shift), **barang** (barang yang pernah tercatat tetap diingat dan
+   tinggal diketuk, contohnya `woke`), jenis bahan, jenis lem, suhu lem,
+   barang datang, tambahan bahan datang, hasil produksi, reject produksi.
+   Angka langsung bertitik saat diketik (1.000, 10.000).
+3. Isi **keterangan reject** beserta jumlahnya masing-masing; tambah baris
+   bila lebih dari satu macam. Total keterangan tidak boleh melebihi
+   reject produksi, dan sisa yang belum dirinci ditampilkan.
+4. Tambahkan **foto reject** lewat **Ambil foto** atau **Dari galeri**
+   (maksimal 10 per laporan).
+5. **Barang sisa** terisi otomatis di paling bawah:
+   barang datang + tambahan bahan datang − hasil produksi − reject produksi.
+   Pilih ada/tidak ada tambahan barang datang berikutnya, lalu tekan
+   **Simpan** satu kali. Simpan dilindungi anti-dobel, jadi satu laporan
+   tidak menjadi dua laporan pagi dan malam.
+6. Bila barang habis dan tidak ada tambahan berikutnya, status menjadi
+   **SELESAI** dan setelah disimpan menu kembali **0** semua; riwayat dan
+   pilihan barang tercatat tetap ada. Bila masih sisa, status **BERJALAN**,
+   shift berganti, operator dikosongkan untuk diisi manual, dan barang sisa
+   menjadi barang datang shift berikutnya.
+7. **Riwayat laporan** menampilkan semua isian, keterangan reject, dan foto.
+   Operator bisa mengedit laporannya sendiri; admin bisa mengedit semua.
+   **Hanya admin yang bisa menghapus laporan/foto** (dengan konfirmasi),
+   ditegakkan di RLS Supabase dan policy Storage.
+8. **Ringkasan** hari ini / 7 hari / 30 hari dan **Cari data lama**
+   (nama barang, rentang tanggal, tombol **2 bulan** / **Semua waktu**)
+   tetap tersedia di bawah riwayat.
 
 ## 11. Checklist verifikasi keamanan
 
@@ -252,9 +274,13 @@ Lakukan setelah hosting dan sebelum dipakai operator:
   memakai email admin dan mengklaim peran admin.
 - Bila operator berhenti bekerja, admin menonaktifkan akunnya di Panel
   admin. Laporan lamanya tetap ada atas namanya.
-- Service worker hanya menyimpan tampilan aplikasi (app shell) supaya bisa
-  dibuka cepat/offline. Data laporan, foto, dan token login **tidak**
-  disimpan di cache.
+- Service worker menyimpan tampilan aplikasi (app shell) dengan
+  cache-first supaya aplikasi langsung terbuka. Selain itu, profil dan
+  riwayat pengguna yang sudah disetujui disimpan di cache lokal per
+  pengguna (localStorage) supaya menu dan riwayat langsung tampil, lalu
+  data terbaru dimuat di belakang. Cache dibersihkan saat logout atau
+  akun tidak lagi disetujui, dan tidak ditampilkan ke akun berbeda.
+  Foto tetap privat lewat signed URL; token login dikelola Supabase Auth.
 - Mengisi laporan dan mengunggah foto tetap butuh internet.
 - Anon key yang terlihat publik itu normal untuk Supabase; yang menjaga
   data adalah login + persetujuan admin + RLS + bucket privat.
@@ -275,5 +301,6 @@ icon-512.png            ikon 512
 icon-maskable-512.png   ikon maskable 512
 apple-touch-icon.png    ikon iPhone
 schema.sql              tabel + trigger persetujuan + RLS + bucket foto privat
+migration-monitoring-folder-glue.sql  migrasi database lama ke versi ini
 README.md               panduan ini
 ```

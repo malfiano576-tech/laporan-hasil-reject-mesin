@@ -26,7 +26,14 @@ let modalPhotos = [];
 let modalIndex = 0;
 let allProfiles = [];
 let recoveryMode = false;
-const causeState = new Map(); // cause -> {selected, qty}
+let hasNextAdditional = false;
+let rejectDetails = [{ name: "", qty: 0 }];
+let saving = false;
+let clientRequestId = newClientRequestId();
+let loadInFlight = null;
+let sessionHandling = null;
+const DEFAULT_MACHINE = "Rolam 1100 LC-S";
+const INITIAL_GOODS = ["woke"];
 
 function escapeHtml(value) {
   return String(value ?? "")
@@ -38,6 +45,34 @@ function escapeHtml(value) {
 }
 function fmtNum(n) {
   return Number(n || 0).toLocaleString("id-ID");
+}
+function parseNum(value) {
+  return Number(String(value ?? "").replace(/\D/g, "")) || 0;
+}
+function formatNumberInput(el) {
+  const caret = el.selectionStart == null ? el.value.length : el.selectionStart;
+  const digitsBefore = el.value.slice(0, caret).replace(/\D/g, "").length;
+  const digits = el.value.replace(/\D/g, "").replace(/^0+(?=\d)/, "");
+  el.value = digits ? digits.replace(/\B(?=(\d{3})+(?!\d))/g, ".") : "0";
+  let pos = 0, seen = 0;
+  while (pos < el.value.length && seen < digitsBefore) {
+    if (/\d/.test(el.value[pos])) seen++;
+    pos++;
+  }
+  try { el.setSelectionRange(pos, pos); } catch (_) {}
+}
+function newClientRequestId() {
+  return crypto.randomUUID ? crypto.randomUUID() :
+    "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+      const r = Math.random() * 16 | 0;
+      return (c === "x" ? r : (r & 0x3 | 0x8)).toString(16);
+    });
+}
+function calcSisa(incoming, additional, good, reject) {
+  return Number(incoming || 0) + Number(additional || 0) - Number(good || 0) - Number(reject || 0);
+}
+function reportStatus(sisa, nextAdditional) {
+  return sisa === 0 && !nextAdditional ? "selesai" : "berjalan";
 }
 function fmtPct(good, reject) {
   const total = Number(good || 0) + Number(reject || 0);
@@ -163,10 +198,12 @@ function configReady() {
 }
 
 async function init() {
-  resetCauseState();
-  renderCauses();
+  renderRejectRows();
+  renderRememberedGoods();
   setShift("pagi");
+  setNextAdditional(false);
   $("fDate").value = jakartaToday();
+  updateFormCalc();
 
   if (!configReady() || !window.supabase) {
     $("setupBox").classList.remove("hidden");
@@ -190,6 +227,8 @@ function showOnly(boxId) {
   for (const id of ["loginBox", "pendingBox", "recoveryBox", "appBox"]) {
     $(id).classList.toggle("hidden", id !== boxId);
   }
+  // Panduan instal hanya tampil sebelum login, supaya tidak makan tempat.
+  $("installHelp").classList.toggle("hidden", boxId !== "loginBox");
 }
 function clearReportData() {
   reports = [];
@@ -198,9 +237,70 @@ function clearReportData() {
   allProfiles = [];
 }
 
+// Cache lokal per pengguna agar menu + riwayat langsung tampil saat
+// aplikasi dibuka, lalu data terbaru dimuat di belakang. Cache hanya
+// dibuat setelah akun terbukti approved, dikunci per user id, dan
+// dibersihkan saat logout / akun tidak approved.
+function cacheKey(userId) { return `monitoring-folder-glue-v1:${userId}`; }
+function readCache(userId) {
+  try {
+    const raw = localStorage.getItem(cacheKey(userId));
+    if (!raw) return null;
+    const data = JSON.parse(raw);
+    if (!data || data.profile?.id !== userId || data.profile?.status !== "approved") return null;
+    return data;
+  } catch (_) { return null; }
+}
+function writeCache() {
+  if (!currentUser || profile?.status !== "approved") return;
+  try {
+    localStorage.setItem(cacheKey(currentUser.id), JSON.stringify({
+      profile,
+      reports,
+      causes,
+      photos: photos.map(({ signedUrl, ...rest }) => rest),
+      savedAt: Date.now(),
+    }));
+  } catch (_) {}
+}
+function clearCache(userId) {
+  try {
+    if (userId) localStorage.removeItem(cacheKey(userId));
+    else Object.keys(localStorage)
+      .filter((k) => k.startsWith("monitoring-folder-glue-v1:"))
+      .forEach((k) => localStorage.removeItem(k));
+  } catch (_) {}
+}
+function applyProfileUi() {
+  showOnly("appBox");
+  $("userName").textContent = profile.nama;
+  $("userRole").textContent = profile.role === "admin" ? "Admin" : "Operator";
+  $("userEmail").textContent = profile.email || currentUser.email || "";
+  $("adminPanel").classList.toggle("hidden", profile.role !== "admin");
+}
+function showPending(title, text, userLine) {
+  clearReportData();
+  $("pendingTitle").textContent = title;
+  $("pendingText").textContent = text;
+  $("pendingUser").textContent = userLine || "";
+  showOnly("pendingBox");
+}
+
 async function handleSession(session) {
+  const userId = session?.user?.id || null;
+  if (sessionHandling && sessionHandling.userId === userId) return sessionHandling.promise;
+  const promise = handleSessionInner(session);
+  sessionHandling = { userId, promise };
+  try { await promise; } finally {
+    if (sessionHandling?.promise === promise) sessionHandling = null;
+  }
+}
+
+async function handleSessionInner(session) {
+  const previousUserId = currentUser?.id || null;
   currentUser = session?.user || null;
   if (!currentUser) {
+    if (previousUserId) clearCache(previousUserId);
     profile = null;
     recoveryMode = false;
     clearReportData();
@@ -211,49 +311,54 @@ async function handleSession(session) {
     showOnly("recoveryBox");
     return;
   }
+  // Tampilkan dulu dari cache pengguna ini (bila pernah approved),
+  // verifikasi profil + data terbaru berjalan di belakang.
+  const cached = readCache(currentUser.id);
+  if (cached) {
+    profile = cached.profile;
+    reports = cached.reports || [];
+    causes = cached.causes || [];
+    photos = cached.photos || [];
+    applyProfileUi();
+    renderRememberedGoods();
+    renderAll();
+  }
   const { data, error } = await supabaseClient
     .from("profiles")
     .select("id,email,nama,role,status,shift_default,created_at")
     .eq("id", currentUser.id)
     .single();
   if (error || !data) {
-    // Profil dibuat otomatis oleh trigger database saat mendaftar. Bila
-    // belum ada, jangan tampilkan data apa pun.
     profile = null;
-    clearReportData();
-    $("pendingTitle").textContent = "Menunggu persetujuan admin";
-    $("pendingText").textContent =
-      "Akunmu sudah terdaftar, tetapi profilnya belum siap/disujui admin. Kamu belum bisa melihat data laporan atau foto. Hubungi admin, lalu ketuk Periksa lagi.";
-    $("pendingUser").textContent = currentUser.email || "";
-    showOnly("pendingBox");
+    clearCache(currentUser.id);
+    showPending(
+      "Menunggu persetujuan admin",
+      "Akunmu sudah terdaftar, tetapi profilnya belum siap/disujui admin. Kamu belum bisa melihat data laporan atau foto. Hubungi admin, lalu ketuk Periksa lagi.",
+      currentUser.email || ""
+    );
     return;
   }
   profile = data;
   if (profile.status !== "approved") {
-    clearReportData();
-    $("pendingTitle").textContent =
-      profile.status === "rejected"
-        ? "Akun belum disetujui admin"
-        : "Menunggu persetujuan admin";
-    $("pendingText").textContent =
+    clearCache(currentUser.id);
+    showPending(
+      profile.status === "rejected" ? "Akun belum disetujui admin" : "Menunggu persetujuan admin",
       profile.status === "rejected"
         ? "Akunmu belum diaktifkan admin, jadi kamu belum bisa melihat data laporan atau foto. Hubungi admin bila ini keliru."
-        : "Akunmu sudah terdaftar, tetapi belum disetujui admin. Kamu belum bisa melihat data laporan atau foto. Hubungi admin untuk meminta persetujuan, lalu ketuk Periksa lagi.";
-    $("pendingUser").textContent =
+        : "Akunmu sudah terdaftar, tetapi belum disetujui admin. Kamu belum bisa melihat data laporan atau foto. Hubungi admin untuk meminta persetujuan, lalu ketuk Periksa lagi.",
       `${profile.nama} • ${profile.email || currentUser.email || ""}` +
-      (profile.shift_default ? ` • Shift ${profile.shift_default}` : "");
-    showOnly("pendingBox");
+        (profile.shift_default ? ` • Shift ${profile.shift_default}` : "")
+    );
     return;
   }
-  showOnly("appBox");
-  $("userName").textContent = profile.nama;
-  $("userRole").textContent = profile.role === "admin" ? "Admin" : "Operator";
-  $("userEmail").textContent = profile.email || currentUser.email || "";
-  $("fOperator").value = profile.nama;
-  if (profile.shift_default) setShift(profile.shift_default);
-  $("adminPanel").classList.toggle("hidden", profile.role !== "admin");
-  await loadData();
-  if (profile.role === "admin") await loadProfiles();
+  const firstShow = $("appBox").classList.contains("hidden");
+  applyProfileUi();
+  if (firstShow && profile.shift_default && !$("editingId").value) {
+    setShift(profile.shift_default);
+  }
+  // Muat data di belakang; form yang sedang diisi tidak disentuh.
+  loadData();
+  if (profile.role === "admin") loadProfiles();
 }
 
 function showAuthPane(register) {
@@ -375,6 +480,7 @@ $("pendingRecheckBtn").addEventListener("click", async () => {
   await handleSession(data.session);
 });
 $("pendingLogoutBtn").addEventListener("click", async () => {
+  clearCache(currentUser?.id);
   await supabaseClient.auth.signOut();
 });
 
@@ -404,6 +510,7 @@ $("recoveryForm").addEventListener("submit", async (event) => {
 });
 
 $("logoutBtn").addEventListener("click", async () => {
+  clearCache(currentUser?.id);
   await supabaseClient.auth.signOut();
 });
 $("changePasswordForm").addEventListener("submit", async (event) => {
@@ -431,36 +538,107 @@ $("changePasswordForm").addEventListener("submit", async (event) => {
   msg.textContent = "Kata sandi berhasil diganti. Gunakan kata sandi baru saat masuk berikutnya.";
 });
 
-// ---------- Muat data ----------
-async function loadData() {
-  const [r, c, p] = await Promise.all([
-    supabaseClient.from("reports").select("*").order("report_date", { ascending: false }).order("created_at", { ascending: false }).limit(2000),
-    supabaseClient.from("reject_causes").select("*").limit(10000),
-    supabaseClient.from("report_photos").select("*").order("created_at").limit(5000),
-  ]);
-  if (r.error || c.error || p.error) {
-    $("listInfo").textContent = "Gagal memuat data: " + (r.error || c.error || p.error).message;
-    return;
-  }
-  reports = r.data || [];
-  causes = c.data || [];
-  photos = p.data || [];
-  if (photos.length) {
-    const { data: signed } = await supabaseClient.storage
-      .from("report-photos")
-      .createSignedUrls(photos.map((x) => x.storage_path), 3600);
-    const byPath = new Map((signed || []).map((s) => [s.path, s.signedUrl]));
-    photos = photos.map((x) => ({ ...x, signedUrl: byPath.get(x.storage_path) || "" }));
-  }
-  fillDatalists();
-  renderAll();
+// ---------- Muat data (di belakang, form tidak disentuh) ----------
+function normalizeReport(r) {
+  const incoming = Number(r.incoming_qty ?? (Number(r.good_qty || 0) + Number(r.reject_qty || 0) + Number(r.remaining_qty || 0)));
+  const additional = Number(r.additional_qty || 0);
+  const sisa = r.remaining_qty == null
+    ? calcSisa(incoming, additional, r.good_qty, r.reject_qty)
+    : Number(r.remaining_qty || 0);
+  const nextAdditional = Boolean(r.has_next_additional);
+  return {
+    ...r,
+    material_type: r.material_type || "",
+    glue_type: r.glue_type || "",
+    glue_temperature: Number(r.glue_temperature || 0),
+    incoming_qty: incoming,
+    additional_qty: additional,
+    remaining_qty: sisa,
+    has_next_additional: nextAdditional,
+    status: r.status || reportStatus(sisa, nextAdditional),
+    machine: r.machine || DEFAULT_MACHINE,
+    notes: r.notes || "",
+  };
 }
 
-function fillDatalists() {
-  const machines = [...new Set(reports.map((r) => r.machine))].sort();
-  const products = [...new Set(reports.map((r) => r.product))].sort();
-  $("machineList").innerHTML = machines.map((m) => `<option value="${escapeHtml(m)}">`).join("");
-  $("productList").innerHTML = products.map((m) => `<option value="${escapeHtml(m)}">`).join("");
+async function loadData() {
+  if (!supabaseClient || profile?.status !== "approved") return;
+  if (loadInFlight) return loadInFlight;
+  loadInFlight = (async () => {
+    const [r, c, p] = await Promise.all([
+      supabaseClient.from("reports").select("*").order("report_date", { ascending: false }).order("created_at", { ascending: false }).limit(2000),
+      supabaseClient.from("reject_causes").select("*").limit(10000),
+      supabaseClient.from("report_photos").select("*").order("created_at").limit(5000),
+    ]);
+    if (r.error || c.error || p.error) {
+      // Data cache yang sudah tampil tidak dikosongkan.
+      $("listInfo").textContent = "Gagal memuat data terbaru: " + (r.error || c.error || p.error).message;
+      return;
+    }
+    reports = (r.data || []).map(normalizeReport);
+    causes = c.data || [];
+    photos = p.data || [];
+    if (photos.length) {
+      const { data: signed } = await supabaseClient.storage
+        .from("report-photos")
+        .createSignedUrls(photos.map((x) => x.storage_path), 3600);
+      const byPath = new Map((signed || []).map((x) => [x.path, x.signedUrl]));
+      photos = photos.map((x) => ({ ...x, signedUrl: byPath.get(x.storage_path) || "" }));
+    }
+    writeCache();
+    renderRememberedGoods();
+    renderAll();
+  })();
+  try { await loadInFlight; } finally { loadInFlight = null; }
+}
+
+// Refresh latar berkala + saat aplikasi kembali terlihat / online.
+// Hanya riwayat/ringkasan yang diperbarui; isian form tetap utuh.
+setInterval(() => {
+  if (profile?.status === "approved" && document.visibilityState === "visible" && !saving) loadData();
+}, 60000);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && profile?.status === "approved" && !saving) loadData();
+});
+window.addEventListener("online", () => {
+  if (profile?.status === "approved" && !saving) loadData();
+});
+
+function rememberedGoods() {
+  const seen = new Map();
+  for (const name of INITIAL_GOODS) seen.set(name.toLowerCase(), name);
+  const fromReports = [...new Set(reports.map((r) => String(r.product || "").trim()).filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b, "id"));
+  for (const name of fromReports) {
+    if (!seen.has(name.toLowerCase())) seen.set(name.toLowerCase(), name);
+  }
+  return [...seen.values()];
+}
+function renderRememberedGoods() {
+  const box = $("rememberedGoods");
+  if (!box) return;
+  const current = $("fProduct").value.trim().toLowerCase();
+  box.innerHTML = rememberedGoods().map((name) =>
+    `<button type="button" class="goodsChip ${name.toLowerCase() === current ? "on" : ""}" data-good="${escapeHtml(name)}">${escapeHtml(name)}</button>`
+  ).join("");
+  box.querySelectorAll("[data-good]").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      const name = btn.dataset.good;
+      $("fProduct").value = name;
+      $("fProduct").classList.remove("missing");
+      const last = reports.find((r) => r.product.trim().toLowerCase() === name.toLowerCase());
+      if (last && !$("editingId").value) {
+        if (!$("fMaterial").value.trim()) $("fMaterial").value = last.material_type || "";
+        if (!$("fGlue").value.trim()) $("fGlue").value = last.glue_type || "";
+        if (!Number($("fGlueTemp").value)) $("fGlueTemp").value = last.glue_temperature || 0;
+      }
+      renderRememberedGoods();
+      updateFormCalc();
+    })
+  );
+  const suggestions = [...new Set([...PRESET_CAUSES, ...causes.map((c) => c.cause)])].sort();
+  $("causeSuggestions").innerHTML = suggestions
+    .map((c) => `<option value="${escapeHtml(c)}">`).join("");
 }
 
 function causesFor(reportId) {
@@ -634,16 +812,16 @@ function summaryHtml(subset, emptyText) {
   const machineRows = [...s.machineMap.entries()].sort((a, b) => b[1].reject - a[1].reject)
     .map(([machine, v]) => `<tr><td>${escapeHtml(machine)}</td><td class="num">${fmtNum(v.good)}</td><td class="num">${fmtNum(v.reject)}</td><td class="num">${fmtPct(v.good, v.reject)}</td></tr>`).join("");
   const productRows = [...s.productMap.entries()].sort((a, b) => b[1].good + b[1].reject - (a[1].good + a[1].reject))
-    .map(([product, v]) => `<button type="button" class="btn productBtn" data-product="${escapeHtml(product)}">📦 ${escapeHtml(product)} — bagus ${fmtNum(v.good)}, reject ${fmtNum(v.reject)} (${fmtPct(v.good, v.reject)}), ${v.count} laporan</button>`).join("");
+    .map(([product, v]) => `<button type="button" class="btn productBtn" data-product="${escapeHtml(product)}">📦 ${escapeHtml(product)} — hasil ${fmtNum(v.good)}, reject ${fmtNum(v.reject)} (${fmtPct(v.good, v.reject)}), ${v.count} laporan</button>`).join("");
   return `
     <div class="statGrid">
-      <div class="stat"><div class="cap">Hasil bagus</div><div class="num">${fmtNum(s.good)}</div></div>
+      <div class="stat"><div class="cap">Hasil produksi</div><div class="num">${fmtNum(s.good)}</div></div>
       <div class="stat"><div class="cap">Reject</div><div class="num">${fmtNum(s.reject)}</div></div>
       <div class="stat"><div class="cap">Persen reject</div><div class="num">${fmtPct(s.good, s.reject)}</div></div>
       <div class="stat"><div class="cap">Jumlah laporan</div><div class="num">${fmtNum(s.count)}</div></div>
     </div>
     <table>
-      <tr><th>Shift</th><th class="num">Bagus</th><th class="num">Reject</th><th class="num">% Reject</th></tr>
+      <tr><th>Shift</th><th class="num">Hasil</th><th class="num">Reject</th><th class="num">% Reject</th></tr>
       <tr><td>🌅 Pagi</td><td class="num">${fmtNum(s.byShift.pagi.good)}</td><td class="num">${fmtNum(s.byShift.pagi.reject)}</td><td class="num">${fmtPct(s.byShift.pagi.good, s.byShift.pagi.reject)}</td></tr>
       <tr><td>🌙 Malam</td><td class="num">${fmtNum(s.byShift.malam.good)}</td><td class="num">${fmtNum(s.byShift.malam.reject)}</td><td class="num">${fmtPct(s.byShift.malam.good, s.byShift.malam.reject)}</td></tr>
     </table>
@@ -651,7 +829,7 @@ function summaryHtml(subset, emptyText) {
     <p class="muted">Sudah dirinci ${fmtNum(s.detailed)} dari ${fmtNum(s.reject)} reject${s.reject > s.detailed ? ` — belum dirinci ${fmtNum(s.reject - s.detailed)}` : ""}.</p>
     ${causeRows ? `<table><tr><th>Penyebab</th><th class="num">Jumlah</th></tr>${causeRows}</table>` : `<p class="muted">Belum ada rincian penyebab.</p>`}
     <h3>Reject per mesin</h3>
-    <table><tr><th>Mesin</th><th class="num">Bagus</th><th class="num">Reject</th><th class="num">% Reject</th></tr>${machineRows}</table>
+    <table><tr><th>Mesin</th><th class="num">Hasil</th><th class="num">Reject</th><th class="num">% Reject</th></tr>${machineRows}</table>
     <h3>Ringkasan per produk (ketuk untuk mencari)</h3>
     ${productRows}`;
 }
@@ -737,37 +915,48 @@ function renderAll() {
 
 function reportCardHtml(r) {
   const rc = causesFor(r.id);
-  const detailed = rc.reduce((s, c) => s + c.qty, 0);
+  const detailed = rc.reduce((sum, c) => sum + c.qty, 0);
   const rp = photosFor(r.id);
+  const done = r.status === "selesai";
   const causeTags = rc.length
     ? rc.map((c) => `<span>${escapeHtml(c.cause)}: ${fmtNum(c.qty)}</span>`).join("")
-    : `<span>Penyebab reject belum dirinci</span>`;
-  const photoHtml = rp.map((p, i) => `
+    : `<span>Keterangan reject belum dirinci</span>`;
+  const photoHtml = rp.map((photo, i) => `
     <div class="photoThumb">
-      <img src="${escapeHtml(p.signedUrl)}" alt="Foto laporan ${escapeHtml(r.product)}" data-photo-report="${r.id}" data-photo-index="${i}" loading="lazy">
+      <img src="${escapeHtml(photo.signedUrl || "")}" alt="Foto reject ${escapeHtml(r.product)}" data-photo-report="${r.id}" data-photo-index="${i}" loading="lazy">
       <span class="tag">✓ Tersimpan</span>
     </div>`).join("");
   return `
   <article class="reportCard" data-report-card="${r.id}">
     <div class="reportHead">
       <strong>📦 ${escapeHtml(r.product)}</strong>
-      <span class="shiftBadge ${r.shift === "malam" ? "malam" : ""}">${r.shift === "pagi" ? "🌅 PAGI" : "🌙 MALAM"}</span>
+      <span class="headBadges">
+        <span class="orderBadge ${done ? "selesai" : ""}">${done ? "✓ SELESAI" : "● BERJALAN"}</span>
+        <span class="shiftBadge ${r.shift === "malam" ? "malam" : ""}">${r.shift === "pagi" ? "🌅 SHIFT PAGI" : "🌙 SHIFT MALAM"}</span>
+      </span>
     </div>
-    <div class="muted">${fmtDate(r.report_date)} • ${escapeHtml(r.machine)} • Operator: ${escapeHtml(r.operator_name)}</div>
+    <div class="muted">${fmtDate(r.report_date)} • Operator: ${escapeHtml(r.operator_name)}</div>
     <div class="kv">
-      <div>Hasil bagus<b>${fmtNum(r.good_qty)}</b></div>
-      <div>Reject<b>${fmtNum(r.reject_qty)}</b></div>
+      <div>Jenis bahan<b>${escapeHtml(r.material_type || "-")}</b></div>
+      <div>Jenis lem<b>${escapeHtml(r.glue_type || "-")}</b></div>
+      <div>Suhu lem<b>${fmtNum(r.glue_temperature)} °C</b></div>
+      <div>Barang datang<b>${fmtNum(r.incoming_qty)}</b></div>
+      <div>Tambahan bahan datang<b>${fmtNum(r.additional_qty)}</b></div>
+      <div>Hasil produksi<b>${fmtNum(r.good_qty)}</b></div>
+      <div>Reject produksi<b>${fmtNum(r.reject_qty)}</b></div>
       <div>% Reject<b>${fmtPct(r.good_qty, r.reject_qty)}</b></div>
-      <div>Sisa belum selesai<b>${fmtNum(r.remaining_qty)}</b></div>
+      <div>Barang sisa<b>${fmtNum(r.remaining_qty)}</b></div>
+      <div>Tambahan berikutnya<b>${r.has_next_additional ? "Ada" : "Tidak ada"}</b></div>
+      <div>Status<b>${done ? "Selesai" : "Berjalan"}</b></div>
     </div>
-    <div><strong>Penyebab reject</strong> <span class="muted">(dirinci ${fmtNum(detailed)} dari ${fmtNum(r.reject_qty)}${r.reject_qty > detailed ? `, belum dirinci ${fmtNum(r.reject_qty - detailed)}` : ""})</span></div>
+    <div><strong>Keterangan reject</strong> <span class="muted">(dirinci ${fmtNum(detailed)} dari ${fmtNum(r.reject_qty)}${r.reject_qty > detailed ? `, belum dirinci ${fmtNum(r.reject_qty - detailed)}` : ""})</span></div>
     <div class="causeTags">${causeTags}</div>
     ${r.notes ? `<p>📝 ${escapeHtml(r.notes)}</p>` : ""}
     ${photoHtml ? `<div class="photoGrid">${photoHtml}</div>` : ""}
     <div class="actions">
-      ${canEdit(r) ? `<button type="button" class="btn" data-edit="${r.id}">✏️ Perbaiki</button>` : ""}
+      ${canEdit(r) ? `<button type="button" class="btn" data-edit="${r.id}">✏️ Edit</button>` : ""}
       ${canEdit(r) && rp.length < MAX_PHOTOS ? `<label class="btn photoLabel">＋ Tambah foto<input type="file" accept="image/*" multiple hidden data-add-photo="${r.id}"></label>` : ""}
-      ${isAdmin() ? `<button type="button" class="btn btn-danger" data-delete="${r.id}">Hapus</button>` : ""}
+      ${isAdmin() ? `<button type="button" class="btn btn-danger" data-delete="${r.id}">🗑️ Hapus</button>` : ""}
     </div>
   </article>`;
 }
@@ -808,68 +997,127 @@ async function deleteReport(id) {
   await loadData();
 }
 
-// ---------- Formulir: shift & penyebab ----------
+// ---------- Formulir operator ----------
 function setShift(shift) {
   selectedShift = shift;
   $("shiftPagi").classList.toggle("active", shift === "pagi");
   $("shiftMalam").classList.toggle("active", shift === "malam");
+  updateFormCalc();
 }
 $("shiftPagi").addEventListener("click", () => setShift("pagi"));
 $("shiftMalam").addEventListener("click", () => setShift("malam"));
 
-function resetCauseState(existing = []) {
-  causeState.clear();
-  for (const cause of PRESET_CAUSES) causeState.set(cause, { selected: false, qty: "" });
-  for (const c of existing) causeState.set(c.cause, { selected: true, qty: String(c.qty) });
+function setNextAdditional(value) {
+  hasNextAdditional = Boolean(value);
+  $("nextAddNo").classList.toggle("active", !hasNextAdditional);
+  $("nextAddYes").classList.toggle("active", hasNextAdditional);
+  updateFormCalc();
 }
-function renderCauses() {
-  $("causeList").innerHTML = [...causeState.entries()].map(([cause, state]) => `
-    <div class="causeItem">
-      <button type="button" class="btn causeBtn ${state.selected ? "active" : ""}" data-cause="${escapeHtml(cause)}">${state.selected ? "✓ " : ""}${escapeHtml(cause)}</button>
-      <input class="causeQty ${state.selected && !(Number(state.qty) > 0) ? "need" : ""}" type="number" min="1" step="1" inputmode="numeric"
-        placeholder="Jumlah" value="${escapeHtml(state.qty)}" data-cause-qty="${escapeHtml(cause)}" ${state.selected ? "" : "disabled"} aria-label="Jumlah ${escapeHtml(cause)}">
+$("nextAddNo").addEventListener("click", () => setNextAdditional(false));
+$("nextAddYes").addEventListener("click", () => setNextAdditional(true));
+
+function formNumbers() {
+  return {
+    incoming: parseNum($("fIncoming").value),
+    additional: parseNum($("fAdditional").value),
+    good: parseNum($("fGood").value),
+    reject: parseNum($("fReject").value),
+  };
+}
+function cleanRejectDetails() {
+  return rejectDetails
+    .map((d) => ({ name: String(d.name || "").trim(), qty: Number(d.qty) || 0 }))
+    .filter((d) => d.name || d.qty > 0);
+}
+function rejectDetailTotal() {
+  return cleanRejectDetails().reduce((sum, d) => sum + d.qty, 0);
+}
+function updateFormCalc() {
+  const n = formNumbers();
+  const sisa = calcSisa(n.incoming, n.additional, n.good, n.reject);
+  const detail = rejectDetailTotal();
+  const belum = n.reject - detail;
+  $("fRemaining").textContent = fmtNum(sisa);
+  $("sisaFormula").textContent =
+    `Otomatis terisi: ${fmtNum(n.incoming)} + ${fmtNum(n.additional)} − ${fmtNum(n.good)} − ${fmtNum(n.reject)} = ${fmtNum(sisa)}`;
+  $("sisaBox").classList.toggle("negative", sisa < 0);
+  const totalBox = $("rejectTotal");
+  totalBox.classList.toggle("bad", belum < 0);
+  totalBox.innerHTML =
+    `Reject produksi: <b>${fmtNum(n.reject)}</b><br>` +
+    `Jumlah keterangan reject: <b>${fmtNum(detail)}</b><br>` +
+    (belum > 0
+      ? `Belum dirinci: <b>${fmtNum(belum)}</b>`
+      : belum === 0
+        ? "Keterangan reject sudah pas."
+        : `Keterangan reject kelebihan <b>${fmtNum(Math.abs(belum))}</b>. Periksa lagi.`);
+  const menuNol = n.incoming === 0 && n.additional === 0 && n.good === 0 && n.reject === 0;
+  const statusBox = $("statusBox");
+  if (menuNol && !$("editingId").value) {
+    statusBox.className = "statusBox zero";
+    statusBox.innerHTML = "○ MENU 0<small>Menu 0, tetapi barang tercatat dan riwayat tetap ada.</small>";
+    if (!saving) $("saveBtn").textContent = "Simpan laporan";
+  } else if (reportStatus(sisa, hasNextAdditional) === "selesai") {
+    statusBox.className = "statusBox done";
+    statusBox.innerHTML = "✓ BARANG HABIS — SELESAI<small>Tekan Simpan satu kali. Setelah laporan tersimpan, menu langsung mulai dari 0.</small>";
+    if (!saving && !$("editingId").value) $("saveBtn").textContent = "Simpan sekali & menu mulai 0";
+  } else {
+    statusBox.className = "statusBox run";
+    statusBox.innerHTML = "● BERJALAN<small>" +
+      (sisa > 0
+        ? `Barang masih sisa ${fmtNum(sisa)}, lanjut shift berikutnya.`
+        : sisa === 0
+          ? "Barang habis, tetapi masih ada tambahan barang datang berikutnya."
+          : "Barang sisa tidak boleh minus. Periksa angkanya.") +
+      "</small>";
+    if (!saving && !$("editingId").value) $("saveBtn").textContent = "Simpan laporan";
+  }
+  return { ...n, sisa, detail };
+}
+
+document.querySelectorAll(".angka").forEach((el) =>
+  el.addEventListener("input", () => { formatNumberInput(el); updateFormCalc(); })
+);
+$("fProduct").addEventListener("input", () => {
+  $("fProduct").classList.remove("missing");
+  renderRememberedGoods();
+});
+$("fOperator").addEventListener("input", () => $("fOperator").classList.remove("missing"));
+
+function renderRejectRows() {
+  $("rejectRows").innerHTML = rejectDetails.map((d, i) => `
+    <div class="rejectRow">
+      <input data-reject-name="${i}" list="causeSuggestions" placeholder="Keterangan reject" value="${escapeHtml(d.name)}" autocomplete="off">
+      <input data-reject-qty="${i}" class="angkaReject" type="text" inputmode="numeric" pattern="[0-9.]*" autocomplete="off" placeholder="Jumlah" value="${fmtNum(d.qty)}" aria-label="Jumlah keterangan reject">
+      <button type="button" data-remove-reject="${i}" title="Hapus baris ini">×</button>
     </div>`).join("");
-  document.querySelectorAll("[data-cause]").forEach((btn) =>
-    btn.addEventListener("click", () => {
-      const state = causeState.get(btn.dataset.cause);
-      state.selected = !state.selected;
-      if (!state.selected) state.qty = "";
-      renderCauses();
-      if (state.selected) {
-        document.querySelector(`[data-cause-qty="${CSS.escape(btn.dataset.cause)}"]`)?.focus();
-      }
-    })
-  );
-  document.querySelectorAll("[data-cause-qty]").forEach((input) =>
+  document.querySelectorAll("[data-reject-name]").forEach((input) =>
     input.addEventListener("input", () => {
-      causeState.get(input.dataset.causeQty).qty = input.value;
-      updateCauseInfo();
-      input.classList.toggle("need", !(Number(input.value) > 0));
+      rejectDetails[Number(input.dataset.rejectName)].name = input.value;
+      updateFormCalc();
     })
   );
-  updateCauseInfo();
+  document.querySelectorAll("[data-reject-qty]").forEach((input) =>
+    input.addEventListener("input", () => {
+      formatNumberInput(input);
+      rejectDetails[Number(input.dataset.rejectQty)].qty = parseNum(input.value);
+      updateFormCalc();
+    })
+  );
+  document.querySelectorAll("[data-remove-reject]").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      rejectDetails.splice(Number(btn.dataset.removeReject), 1);
+      if (!rejectDetails.length) rejectDetails = [{ name: "", qty: 0 }];
+      renderRejectRows();
+      updateFormCalc();
+    })
+  );
 }
-function selectedCauses() {
-  return [...causeState.entries()]
-    .filter(([, s]) => s.selected)
-    .map(([cause, s]) => ({ cause, qty: Number(s.qty) }));
-}
-function updateCauseInfo() {
-  const reject = Number($("fReject").value || 0);
-  const detailed = selectedCauses().reduce((s, c) => s + (Number.isFinite(c.qty) ? c.qty : 0), 0);
-  $("causeInfo").textContent =
-    `Sudah dirinci ${fmtNum(detailed)} dari ${fmtNum(reject)} reject` +
-    (reject > detailed ? ` — sisa belum dirinci ${fmtNum(reject - detailed)}.` : ".");
-}
-$("fReject").addEventListener("input", updateCauseInfo);
-$("addCauseBtn").addEventListener("click", () => {
-  const cause = $("customCause").value.trim();
-  if (!cause) return;
-  if (!causeState.has(cause)) causeState.set(cause, { selected: true, qty: "" });
-  else causeState.get(cause).selected = true;
-  $("customCause").value = "";
-  renderCauses();
-  document.querySelector(`[data-cause-qty="${CSS.escape(cause)}"]`)?.focus();
+$("addRejectBtn").addEventListener("click", () => {
+  rejectDetails.push({ name: "", qty: 0 });
+  renderRejectRows();
+  updateFormCalc();
+  document.querySelector(`[data-reject-name="${rejectDetails.length - 1}"]`)?.focus();
 });
 
 // ---------- Foto ----------
@@ -994,100 +1242,215 @@ $("photoGallery").addEventListener("change", async (e) => {
   e.target.value = "";
 });
 
-// ---------- Simpan / perbaiki ----------
+// ---------- Simpan / edit ----------
+function clearDraftPhotos() {
+  draftPhotos.forEach((photo) => URL.revokeObjectURL(photo.url));
+  draftPhotos = [];
+}
+function setNumberField(id, value) { $(id).value = fmtNum(value); }
+
 function resetForm() {
   $("reportForm").reset();
   $("editingId").value = "";
-  $("formTitle").textContent = "Isi laporan shift";
+  $("formTitle").textContent = "Isi laporan";
   $("saveBtn").textContent = "Simpan laporan";
   $("cancelEditBtn").classList.add("hidden");
   $("fDate").value = jakartaToday();
-  $("fGood").value = "0";
-  $("fReject").value = "0";
-  $("fRemaining").value = "0";
-  if (profile) {
-    $("fOperator").value = profile.nama;
-    setShift(profile.shift_default || "pagi");
-  }
-  draftPhotos.forEach((p) => URL.revokeObjectURL(p.url));
-  draftPhotos = [];
-  resetCauseState();
-  renderCauses();
+  $("fOperator").value = "";
+  $("fProduct").value = "";
+  $("fMaterial").value = "";
+  $("fGlue").value = "";
+  $("fGlueTemp").value = "0";
+  setNumberField("fIncoming", 0);
+  setNumberField("fAdditional", 0);
+  setNumberField("fGood", 0);
+  setNumberField("fReject", 0);
+  $("fNotes").value = "";
+  rejectDetails = [{ name: "", qty: 0 }];
+  clearDraftPhotos();
+  clientRequestId = newClientRequestId();
+  setShift(profile?.shift_default || "pagi");
+  setNextAdditional(false);
+  renderRejectRows();
   renderPhotoPreview();
+  renderRememberedGoods();
   $("formError").textContent = "";
+  $("causeError").textContent = "";
+  updateFormCalc();
 }
-$("cancelEditBtn").addEventListener("click", resetForm);
+$("cancelEditBtn").addEventListener("click", () => {
+  resetForm();
+  $("formOk").textContent = "Edit dibatalkan. Riwayat tidak berubah dan menu kembali 0.";
+});
+
+// Setelah simpan berhasil: atur menu untuk shift berikutnya sesuai
+// sisa/status, tanpa menyentuh riwayat dan pilihan barang tercatat.
+function resetAfterSave(saved) {
+  const nextShift = saved.shift === "pagi" ? "malam" : "pagi";
+  $("editingId").value = "";
+  $("formTitle").textContent = "Isi laporan";
+  $("cancelEditBtn").classList.add("hidden");
+  $("fDate").value = jakartaToday();
+  $("fOperator").value = ""; // operator berikutnya isi manual
+  $("fNotes").value = "";
+  rejectDetails = [{ name: "", qty: 0 }];
+  clearDraftPhotos();
+  clientRequestId = newClientRequestId();
+  setNextAdditional(false);
+  if (saved.status === "selesai") {
+    $("fProduct").value = "";
+    $("fMaterial").value = "";
+    $("fGlue").value = "";
+    $("fGlueTemp").value = "0";
+    setNumberField("fIncoming", 0);
+  } else if (saved.remaining_qty > 0) {
+    $("fProduct").value = saved.product;
+    $("fMaterial").value = saved.material_type || "";
+    $("fGlue").value = saved.glue_type || "";
+    $("fGlueTemp").value = saved.glue_temperature || 0;
+    setNumberField("fIncoming", saved.remaining_qty);
+  } else {
+    // Sisa 0 tetapi ada tambahan berikutnya: barang/jenis tetap,
+    // angka menu 0 untuk mengisi tambahan.
+    $("fProduct").value = saved.product;
+    $("fMaterial").value = saved.material_type || "";
+    $("fGlue").value = saved.glue_type || "";
+    $("fGlueTemp").value = saved.glue_temperature || 0;
+    setNumberField("fIncoming", 0);
+  }
+  setNumberField("fAdditional", 0);
+  setNumberField("fGood", 0);
+  setNumberField("fReject", 0);
+  setShift(nextShift);
+  renderRejectRows();
+  renderPhotoPreview();
+  renderRememberedGoods();
+  $("formError").textContent = "";
+  $("causeError").textContent = "";
+  updateFormCalc();
+}
 
 function startEdit(id) {
   const r = reports.find((x) => x.id === id);
   if (!r || !canEdit(r)) return;
   $("editingId").value = r.id;
-  $("formTitle").textContent = "Perbaiki laporan";
-  $("saveBtn").textContent = "Simpan perbaikan";
+  $("formTitle").textContent = "Edit laporan";
+  $("saveBtn").textContent = "Simpan perubahan";
   $("cancelEditBtn").classList.remove("hidden");
   $("fDate").value = r.report_date;
   setShift(r.shift);
-  $("fOperator").value = r.operator_name;
-  $("fMachine").value = r.machine;
-  $("fProduct").value = r.product;
-  $("fGood").value = r.good_qty;
-  $("fReject").value = r.reject_qty;
-  $("fRemaining").value = r.remaining_qty;
+  $("fOperator").value = r.operator_name || "";
+  $("fProduct").value = r.product || "";
+  $("fMaterial").value = r.material_type || "";
+  $("fGlue").value = r.glue_type || "";
+  $("fGlueTemp").value = r.glue_temperature || 0;
+  setNumberField("fIncoming", r.incoming_qty);
+  setNumberField("fAdditional", r.additional_qty);
+  setNumberField("fGood", r.good_qty);
+  setNumberField("fReject", r.reject_qty);
   $("fNotes").value = r.notes || "";
-  draftPhotos.forEach((p) => URL.revokeObjectURL(p.url));
-  draftPhotos = [];
-  resetCauseState(causesFor(r.id));
-  renderCauses();
+  rejectDetails = causesFor(r.id).length
+    ? causesFor(r.id).map((c) => ({ name: c.cause, qty: c.qty }))
+    : [{ name: "", qty: 0 }];
+  clearDraftPhotos();
+  clientRequestId = r.client_request_id || newClientRequestId();
+  setNextAdditional(Boolean(r.has_next_additional));
+  renderRejectRows();
   renderPhotoPreview();
+  renderRememberedGoods();
   $("formError").textContent = "";
+  $("causeError").textContent = "";
   $("formOk").textContent = "";
+  updateFormCalc();
   $("reportForm").scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
 $("reportForm").addEventListener("submit", async (event) => {
   event.preventDefault();
+  if (saving) return; // simpan cukup sekali
   $("formError").textContent = "";
   $("causeError").textContent = "";
   $("formOk").textContent = "";
 
-  const reject = Number($("fReject").value || 0);
-  const chosen = selectedCauses();
-  const missingQty = chosen.filter((c) => !(c.qty > 0));
-  if (missingQty.length) {
-    $("causeError").textContent =
-      "Isi jumlah untuk penyebab: " + missingQty.map((c) => c.cause).join(", ") + ".";
-    document.querySelector(`[data-cause-qty="${CSS.escape(missingQty[0].cause)}"]`)?.focus();
+  const operatorName = $("fOperator").value.trim();
+  const productValue = $("fProduct").value.trim();
+  const missing = [];
+  if (!operatorName) missing.push($("fOperator"));
+  if (!productValue) missing.push($("fProduct"));
+  if (missing.length) {
+    missing.forEach((el) => el.classList.add("missing"));
+    $("formError").textContent =
+      "Isi dulu yang merah: " +
+      (missing.length === 2 ? "nama operator dan nama barang" :
+        missing[0].id === "fOperator" ? "nama operator" : "nama barang") + ".";
+    missing[0].scrollIntoView({ behavior: "smooth", block: "center" });
+    missing[0].focus();
     return;
   }
-  const detailed = chosen.reduce((s, c) => s + c.qty, 0);
-  if (detailed > reject) {
+
+  const n = updateFormCalc();
+  if (n.sisa < 0) {
+    $("formError").textContent =
+      "Barang sisa tidak boleh minus. Periksa barang datang, tambahan bahan datang, hasil produksi, dan reject produksi.";
+    return;
+  }
+  const details = cleanRejectDetails();
+  const incomplete = details.find((d) => (d.name && d.qty <= 0) || (!d.name && d.qty > 0));
+  if (incomplete) {
+    $("causeError").textContent = "Keterangan reject harus lengkap: tulis keterangannya dan isi jumlahnya.";
+    return;
+  }
+  const seenCauses = new Set();
+  for (const d of details) {
+    const key = d.name.toLowerCase();
+    if (seenCauses.has(key)) {
+      $("causeError").textContent = `Keterangan reject "${d.name}" dobel. Gabungkan jumlahnya dalam satu baris.`;
+      return;
+    }
+    seenCauses.add(key);
+  }
+  if (n.detail > n.reject) {
     $("causeError").textContent =
-      `Total rincian penyebab (${fmtNum(detailed)}) melebihi jumlah reject (${fmtNum(reject)}). Perbaiki jumlahnya.`;
+      `Jumlah keterangan reject (${fmtNum(n.detail)}) tidak boleh lebih besar dari Reject produksi (${fmtNum(n.reject)}).`;
+    return;
+  }
+  const glueTemp = Number($("fGlueTemp").value || 0);
+  if (!Number.isFinite(glueTemp) || glueTemp < 0) {
+    $("formError").textContent = "Suhu lem harus angka 0 atau lebih.";
     return;
   }
 
   const editingId = $("editingId").value;
   const existing = editingId ? reports.find((r) => r.id === editingId) : null;
+  const status = reportStatus(n.sisa, hasNextAdditional);
   const payload = {
-    report_date: $("fDate").value,
+    report_date: $("fDate").value || jakartaToday(),
     shift: selectedShift,
     operator_id: existing ? existing.operator_id : currentUser.id,
-    operator_name: existing ? existing.operator_name : profile.nama,
-    machine: $("fMachine").value.trim(),
-    product: $("fProduct").value.trim(),
-    good_qty: Number($("fGood").value || 0),
-    reject_qty: reject,
-    remaining_qty: Number($("fRemaining").value || 0),
+    operator_name: operatorName,
+    machine: existing?.machine || DEFAULT_MACHINE,
+    product: productValue,
+    material_type: $("fMaterial").value.trim(),
+    glue_type: $("fGlue").value.trim(),
+    glue_temperature: glueTemp,
+    incoming_qty: n.incoming,
+    additional_qty: n.additional,
+    good_qty: n.good,
+    reject_qty: n.reject,
+    remaining_qty: n.sisa,
+    has_next_additional: hasNextAdditional,
+    status,
+    client_request_id: clientRequestId,
     notes: $("fNotes").value.trim(),
   };
 
+  saving = true;
   $("saveBtn").disabled = true;
+  const saveLabel = $("saveBtn").textContent;
+  $("saveBtn").textContent = "Menyimpan…";
   try {
     let reportId = editingId;
     if (editingId) {
-      // Hapus rincian lama dulu supaya jumlah reject boleh diturunkan,
-      // lalu rincian baru dimasukkan di bawah. Bila update gagal,
-      // rincian lama dikembalikan.
       const oldCauses = causesFor(editingId).map((c) => ({
         report_id: editingId, cause: c.cause, qty: c.qty,
       }));
@@ -1102,34 +1465,63 @@ $("reportForm").addEventListener("submit", async (event) => {
     } else {
       const { data, error } = await supabaseClient
         .from("reports").insert(payload).select("id").single();
-      if (error) throw error;
-      reportId = data.id;
-      // Bila langkah berikutnya gagal, percobaan simpan ulang memperbaiki
-      // laporan yang sama, bukan membuat laporan dobel.
+      if (error) {
+        // Anti-dobel: client_request_id yang sama sudah tersimpan
+        // (mis. jaringan putus setelah server menyimpan). Ambil laporan
+        // yang sudah ada, jangan buat laporan kedua pagi/malam.
+        const duplicate = error.code === "23505" || /duplicate|unique/i.test(error.message || "");
+        if (!duplicate) throw error;
+        const { data: found, error: findError } = await supabaseClient
+          .from("reports").select("id")
+          .eq("client_request_id", clientRequestId).single();
+        if (findError || !found) throw error;
+        reportId = found.id;
+      } else {
+        reportId = data.id;
+      }
+      // Percobaan ulang setelah kegagalan berikutnya memperbaiki
+      // laporan yang sama, bukan membuat dobel.
       $("editingId").value = reportId;
+      // Sinkronkan keterangan reject untuk laporan baru/konflik.
+      const { error: delError } = await supabaseClient
+        .from("reject_causes").delete().eq("report_id", reportId);
+      if (delError) throw delError;
     }
 
-    if (chosen.length) {
+    if (details.length) {
       const { error } = await supabaseClient.from("reject_causes").insert(
-        chosen.map((c) => ({ report_id: reportId, cause: c.cause, qty: c.qty }))
+        details.map((d) => ({ report_id: reportId, cause: d.name, qty: d.qty }))
       );
       if (error) throw error;
     }
 
-    // Foto draft laporan baru menempel sekarang.
     for (const draft of draftPhotos) {
       if (draft.uploaded) continue;
       await uploadPhoto(reportId, draft.blob);
       draft.uploaded = true;
     }
 
+    const saved = normalizeReport({ ...payload, id: reportId });
     await loadData();
-    resetForm();
-    $("formOk").textContent = "✓ Laporan tersimpan.";
+    resetAfterSave(saved);
+    $("formOk").textContent = editingId
+      ? `✓ Perubahan laporan ${saved.product} shift ${saved.shift} tersimpan satu kali, tidak dobel. Riwayat tetap ada.`
+      : saved.status === "selesai"
+        ? `✓ Laporan ${saved.product} shift ${saved.shift} tersimpan satu kali. Menu sekarang 0 semua, riwayat dan barang tercatat tetap ada.`
+        : saved.remaining_qty > 0
+          ? `✓ Laporan ${saved.product} shift ${saved.shift} tersimpan satu kali. Barang sisa ${fmtNum(saved.remaining_qty)} menjadi Barang datang shift berikutnya.`
+          : `✓ Laporan ${saved.product} shift ${saved.shift} tersimpan satu kali. Menu angka 0 untuk tambahan berikutnya.`;
+    $("reportForm").scrollIntoView({ behavior: "smooth", block: "start" });
   } catch (err) {
-    $("formError").textContent = "Gagal menyimpan: " + err.message;
+    const migrationHint = /column|schema cache|client_request_id|material_type|glue_|incoming_qty|additional_qty|has_next_additional/i.test(err.message || "")
+      ? " Database mungkin belum menjalankan migration-monitoring-folder-glue.sql."
+      : "";
+    $("formError").textContent = "Gagal menyimpan: " + err.message + migrationHint;
+    $("saveBtn").textContent = saveLabel;
   } finally {
+    saving = false;
     $("saveBtn").disabled = false;
+    updateFormCalc();
   }
 });
 

@@ -3,26 +3,22 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0f4c81">
-  <meta name="description" content="Laporan hasil produksi dan reject mesin untuk operator shift pagi dan malam.">
+  <meta name="theme-color" content="#071a33">
+  <meta name="description" content="Monitoring Folder Glue">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self'; img-src 'self' blob: data: https:; connect-src 'self' https: wss:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
-  <title>Laporan Hasil dan Reject Mesin</title>
+  <title>MONITORING FOLDER GLUE</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon-192.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
-  <meta name="apple-mobile-web-app-title" content="Hasil Reject">
+  <meta name="apple-mobile-web-app-title" content="MONITORING FOLDER GLUE">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <header class="topbar">
-    <div>
-      <h1>Laporan Hasil &amp; Reject Mesin</h1>
-      <p id="clock" class="clock" aria-live="off">Memuat waktu…</p>
-    </div>
-    <button id="installBtn" class="btn btn-light hidden" type="button">⬇ Instal aplikasi</button>
+    <h1>MONITORING FOLDER GLUE</h1>
   </header>
 
   <main class="container">
@@ -31,12 +27,13 @@
       <p>Aplikasi belum tersambung ke database. Admin perlu membuat project Supabase, menjalankan <code>schema.sql</code>, menyalakan pendaftaran + konfirmasi email, lalu mengisi <code>SUPABASE_URL</code> dan <code>SUPABASE_ANON_KEY</code> di <code>config.js</code>. Lihat <code>README.md</code>.</p>
     </section>
 
-    <section id="installHelp" class="card">
-      <h2>Instal di HP</h2>
-      <p><strong>Android (Chrome):</strong> ketuk tombol <em>Instal aplikasi</em> di atas, atau menu ⋮ → <em>Instal aplikasi / Tambahkan ke layar utama</em>.</p>
+    <details id="installHelp" class="card installHelp">
+      <summary><strong>Instal di HP</strong></summary>
+      <p><strong>Android (Chrome):</strong> ketuk tombol <em>Instal aplikasi</em> di bawah, atau menu ⋮ → <em>Instal aplikasi / Tambahkan ke layar utama</em>.</p>
+      <button id="installBtn" class="btn btn-primary hidden" type="button">⬇ Instal aplikasi</button>
       <p><strong>iPhone (Safari):</strong> ketuk tombol <em>Bagikan</em> ⬆ → <em>Tambahkan ke Layar Utama</em> → <em>Tambah</em>.</p>
       <p class="muted">Aplikasi hanya bisa diinstal dan login dengan aman bila dibuka lewat alamat HTTPS.</p>
-    </section>
+    </details>
 
     <section id="loginBox" class="card hidden">
       <div class="tabs authTabs" role="group" aria-label="Masuk atau daftar">
@@ -130,8 +127,158 @@
           <strong id="userName">-</strong>
           <span id="userRole" class="badge"></span>
           <div id="userEmail" class="muted small"></div>
+          <div id="clock" class="muted small" aria-live="off">Memuat waktu…</div>
         </div>
         <button id="logoutBtn" class="btn" type="button">Keluar</button>
+      </section>
+
+      <section class="card">
+        <h2 id="formTitle">Isi laporan</h2>
+        <form id="reportForm">
+          <input id="editingId" type="hidden">
+          <input id="fDate" type="hidden">
+
+          <span class="label">Shift</span>
+          <div class="shiftRow" role="group" aria-label="Pilih shift">
+            <button id="shiftPagi" class="btn shiftBtn" type="button">🌅 Shift pagi</button>
+            <button id="shiftMalam" class="btn shiftBtn" type="button">🌙 Shift malam</button>
+          </div>
+
+          <label>Operator
+            <input id="fOperator" type="text" autocomplete="off" placeholder="Isi manual nama operator shift ini">
+          </label>
+
+          <label>Barang
+            <input id="fProduct" type="text" autocomplete="off" placeholder="Pilih barang tercatat atau ketik barang baru">
+          </label>
+          <div class="hint"><strong>Barang yang sudah pernah tercatat — tetap diingat, tidak dihapus:</strong></div>
+          <div id="rememberedGoods" class="rememberedGoods"></div>
+
+          <label>Jenis bahan
+            <input id="fMaterial" type="text" autocomplete="off" placeholder="Isi jenis bahan">
+          </label>
+          <label>Jenis lem
+            <input id="fGlue" type="text" autocomplete="off" placeholder="Isi jenis lem">
+          </label>
+          <label>Suhu lem
+            <span class="unitWrap">
+              <input id="fGlueTemp" type="number" min="0" step="0.1" inputmode="decimal" value="0">
+              <span class="unit">°C</span>
+            </span>
+          </label>
+
+          <label>Barang datang
+            <input id="fIncoming" class="angka" type="text" inputmode="numeric" pattern="[0-9.]*" autocomplete="off" value="0">
+          </label>
+          <div class="hint">Setelah laporan disimpan, Barang sisa otomatis menjadi Barang datang shift berikutnya.</div>
+          <label>Tambahan bahan datang
+            <input id="fAdditional" class="angka" type="text" inputmode="numeric" pattern="[0-9.]*" autocomplete="off" value="0">
+          </label>
+
+          <div class="grid2">
+            <label>Hasil produksi
+              <input id="fGood" class="angka" type="text" inputmode="numeric" pattern="[0-9.]*" autocomplete="off" value="0">
+            </label>
+            <label>Reject produksi
+              <input id="fReject" class="angka" type="text" inputmode="numeric" pattern="[0-9.]*" autocomplete="off" value="0">
+            </label>
+          </div>
+
+          <fieldset class="rejectBox">
+            <legend>Fitur reject — keterangan reject</legend>
+            <div id="rejectRows"></div>
+            <button id="addRejectBtn" class="btn addReject" type="button">＋ Tambah keterangan reject</button>
+            <datalist id="causeSuggestions"></datalist>
+            <div id="rejectTotal" class="rejectTotal"></div>
+            <p class="hint">Contoh: lem tidak menempel, lipatan miring, sobek, kotor. Isi jumlahnya masing-masing.</p>
+            <p id="causeError" class="error" role="alert"></p>
+          </fieldset>
+
+          <fieldset>
+            <legend>Foto reject (maksimal 10 per laporan)</legend>
+            <div class="photoBtns">
+              <label class="btn btn-big photoLabel">📷 Ambil foto
+                <input id="photoCamera" type="file" accept="image/*" capture="environment" hidden>
+              </label>
+              <label class="btn btn-big photoLabel">🖼️ Dari galeri
+                <input id="photoGallery" type="file" accept="image/*" multiple hidden>
+              </label>
+            </div>
+            <p class="muted small">Foto laporan yang sudah tersimpan langsung diunggah saat dipilih. Foto laporan baru menempel saat laporan disimpan.</p>
+            <div id="photoPreview" class="photoGrid"></div>
+          </fieldset>
+
+          <span class="label">Barang sisa</span>
+          <div id="sisaBox" class="sisaBox">
+            <div id="fRemaining" class="sisaNum">0</div>
+            <p id="sisaFormula" class="hint"></p>
+          </div>
+
+          <span class="label">Ada tambahan barang datang berikutnya?</span>
+          <div class="shiftRow" role="group" aria-label="Tambahan barang datang berikutnya">
+            <button id="nextAddNo" class="btn choiceBtn" type="button">Tidak ada</button>
+            <button id="nextAddYes" class="btn choiceBtn" type="button">Ada tambahan</button>
+          </div>
+
+          <label>Catatan
+            <textarea id="fNotes" rows="3" placeholder="Keterangan lain (boleh kosong)"></textarea>
+          </label>
+
+          <div id="statusBox" class="statusBox zero">○ MENU 0</div>
+          <p id="formError" class="error" role="alert"></p>
+          <p id="formOk" class="ok" role="status"></p>
+          <div class="actions">
+            <button id="saveBtn" class="btn btn-primary btn-big" type="submit">Simpan laporan</button>
+            <button id="cancelEditBtn" class="btn btn-big hidden" type="button">Batal edit</button>
+          </div>
+        </form>
+      </section>
+
+      <section class="card">
+        <h2 id="listTitle">Riwayat laporan</h2>
+        <p id="listInfo" class="muted"></p>
+        <div id="reportList" class="reportList"></div>
+      </section>
+
+      <section class="card">
+        <h2>Ringkasan periode</h2>
+        <div class="tabs" role="group" aria-label="Periode ringkasan">
+          <button class="btn periodBtn" data-period="today" type="button">Hari ini</button>
+          <button class="btn periodBtn" data-period="7" type="button">7 hari</button>
+          <button class="btn periodBtn" data-period="30" type="button">30 hari</button>
+        </div>
+        <div id="summaryBox"></div>
+      </section>
+
+      <section class="card">
+        <h2>Cari data lama</h2>
+        <label>Nama barang
+          <input id="searchProduct" type="search" placeholder="Contoh: hungry" autocomplete="off">
+        </label>
+        <div class="grid2">
+          <label>Dari tanggal
+            <input id="searchFrom" type="date">
+          </label>
+          <label>Sampai tanggal
+            <input id="searchTo" type="date">
+          </label>
+        </div>
+        <div class="actions">
+          <button id="search2Months" class="btn" type="button">2 bulan</button>
+          <button id="searchAll" class="btn" type="button">Semua waktu</button>
+          <button id="searchClear" class="btn" type="button">Bersihkan</button>
+        </div>
+        <div id="searchSummary"></div>
+      </section>
+
+      <section id="adminPanel" class="card hidden">
+        <h2>Panel admin — persetujuan operator</h2>
+        <p class="muted">Operator yang baru mendaftar belum bisa mengakses data apa pun sebelum kamu menyetujuinya di sini.</p>
+        <h3>Menunggu persetujuan</h3>
+        <div id="pendingList"></div>
+        <h3>Pengguna terdaftar</h3>
+        <div id="approvedList"></div>
+        <p id="adminMsg" role="status"></p>
       </section>
 
       <section class="card">
@@ -151,135 +298,6 @@
             <p id="changePasswordMsg" role="status"></p>
           </form>
         </details>
-      </section>
-
-      <section id="adminPanel" class="card hidden">
-        <h2>Panel admin — persetujuan operator</h2>
-        <p class="muted">Operator yang baru mendaftar belum bisa mengakses data apa pun sebelum kamu menyetujuinya di sini.</p>
-        <h3>Menunggu persetujuan</h3>
-        <div id="pendingList"></div>
-        <h3>Pengguna terdaftar</h3>
-        <div id="approvedList"></div>
-        <p id="adminMsg" role="status"></p>
-      </section>
-
-      <section class="card">
-        <h2 id="formTitle">Isi laporan shift</h2>
-        <form id="reportForm">
-          <input id="editingId" type="hidden">
-          <div class="grid2">
-            <label>Tanggal
-              <input id="fDate" type="date" required>
-            </label>
-            <div>
-              <span class="label">Shift</span>
-              <div class="shiftRow" role="group" aria-label="Pilih shift">
-                <button id="shiftPagi" class="btn shiftBtn" type="button">🌅 PAGI</button>
-                <button id="shiftMalam" class="btn shiftBtn" type="button">🌙 MALAM</button>
-              </div>
-            </div>
-          </div>
-
-          <label>Nama operator (otomatis dari login)
-            <input id="fOperator" type="text" readonly>
-          </label>
-
-          <div class="grid2">
-            <label>Mesin
-              <input id="fMachine" type="text" list="machineList" required placeholder="Contoh: Rolam 1100 LC-S" autocomplete="off">
-              <datalist id="machineList"></datalist>
-            </label>
-            <label>Produk
-              <input id="fProduct" type="text" list="productList" required placeholder="Contoh: hungry" autocomplete="off">
-              <datalist id="productList"></datalist>
-            </label>
-          </div>
-
-          <div class="grid3">
-            <label>Hasil bagus (pcs)
-              <input id="fGood" type="number" min="0" step="1" inputmode="numeric" required value="0">
-            </label>
-            <label>Reject (pcs)
-              <input id="fReject" type="number" min="0" step="1" inputmode="numeric" required value="0">
-            </label>
-            <label>Sisa belum selesai
-              <input id="fRemaining" type="number" min="0" step="1" inputmode="numeric" value="0">
-            </label>
-          </div>
-
-          <fieldset>
-            <legend>Penyebab reject (ketuk, lalu isi jumlahnya)</legend>
-            <div id="causeList" class="causeList"></div>
-            <div class="customCause">
-              <input id="customCause" type="text" placeholder="Penyebab lain…" autocomplete="off">
-              <button id="addCauseBtn" class="btn" type="button">＋ Tambah penyebab</button>
-            </div>
-            <p id="causeInfo" class="muted"></p>
-            <p id="causeError" class="error" role="alert"></p>
-          </fieldset>
-
-          <fieldset>
-            <legend>Foto (maksimal 10 per laporan)</legend>
-            <div class="photoBtns">
-              <label class="btn btn-big photoLabel">📷 Ambil foto
-                <input id="photoCamera" type="file" accept="image/*" capture="environment" hidden>
-              </label>
-              <label class="btn btn-big photoLabel">🖼 Dari galeri
-                <input id="photoGallery" type="file" accept="image/*" multiple hidden>
-              </label>
-            </div>
-            <p class="muted small">Foto laporan yang sudah tersimpan langsung diunggah saat dipilih. Foto laporan baru menempel saat laporan disimpan.</p>
-            <div id="photoPreview" class="photoGrid"></div>
-          </fieldset>
-
-          <label>Catatan
-            <textarea id="fNotes" rows="3" placeholder="Masalah mesin / keterangan lain (boleh kosong)"></textarea>
-          </label>
-
-          <p id="formError" class="error" role="alert"></p>
-          <p id="formOk" class="ok" role="status"></p>
-          <div class="actions">
-            <button id="saveBtn" class="btn btn-primary btn-big" type="submit">Simpan laporan</button>
-            <button id="cancelEditBtn" class="btn btn-big hidden" type="button">Batal perbaiki</button>
-          </div>
-        </form>
-      </section>
-
-      <section class="card">
-        <h2>Ringkasan</h2>
-        <div class="tabs" role="group" aria-label="Periode ringkasan">
-          <button class="btn periodBtn" data-period="today" type="button">Hari ini</button>
-          <button class="btn periodBtn" data-period="7" type="button">7 hari</button>
-          <button class="btn periodBtn" data-period="30" type="button">30 hari</button>
-        </div>
-        <div id="summaryBox"></div>
-      </section>
-
-      <section class="card">
-        <h2>Cari data lama</h2>
-        <label>Nama produk
-          <input id="searchProduct" type="search" placeholder="Contoh: hungry" autocomplete="off">
-        </label>
-        <div class="grid2">
-          <label>Dari tanggal
-            <input id="searchFrom" type="date">
-          </label>
-          <label>Sampai tanggal
-            <input id="searchTo" type="date">
-          </label>
-        </div>
-        <div class="actions">
-          <button id="search2Months" class="btn" type="button">2 bulan</button>
-          <button id="searchAll" class="btn" type="button">Semua waktu</button>
-          <button id="searchClear" class="btn" type="button">Bersihkan</button>
-        </div>
-        <div id="searchSummary"></div>
-      </section>
-
-      <section class="card">
-        <h2 id="listTitle">Daftar laporan</h2>
-        <p id="listInfo" class="muted"></p>
-        <div id="reportList" class="reportList"></div>
       </section>
     </div>
   </main>
