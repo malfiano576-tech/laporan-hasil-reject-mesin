@@ -606,8 +606,6 @@ function normalizeReport(r) {
     glue_type: r.glue_type || "",
     glue_temperature: Number(r.glue_temperature || 0),
     speed_smooth: Number(r.speed_smooth || 0),
-    work_start: r.work_start || "",
-    work_end: r.work_end || "",
     hasil_per_jam: Number(r.hasil_per_jam || 0), hasil_per_menit: (r.hasil_per_menit == null || r.hasil_per_menit === "") ? Number(r.hasil_per_jam || 0) : Number(r.hasil_per_menit || 0),
     incoming_qty: incoming,
     additional_qty: additional,
@@ -1473,8 +1471,7 @@ function resetForm() {
   $("fGlue").value = "";
   $("fGlueTemp").value = "0";
   $("fSpeedSmooth").value = "";
-  $("fWorkStart").value = "";
-  $("fWorkEnd").value = ""; $("fHasilPerMenit").value = "";
+$("fHasilPerMenit").value = "";
   setNumberField("fIncoming", 0);
   setNumberField("fAdditional", 0);
   setNumberField("fGood", 0);
@@ -1518,8 +1515,7 @@ function resetAfterSave(saved) {
   $("fGlue").value = saved.status === "selesai" ? "" : (saved.glue_type || "");
   $("fGlueTemp").value = "0";
   $("fSpeedSmooth").value = "";
-  $("fWorkStart").value = "";
-  $("fWorkEnd").value = ""; $("fHasilPerMenit").value = "";
+$("fHasilPerMenit").value = "";
   setNumberField("fIncoming", saved.status === "selesai" ? 0 : (saved.remaining_qty || 0));
   setNumberField("fAdditional", 0);
   setNumberField("fGood", 0);
@@ -1550,8 +1546,7 @@ function startEdit(id) {
   $("fGlue").value = r.glue_type || "";
   $("fGlueTemp").value = r.glue_temperature || 0;
   $("fSpeedSmooth").value = r.speed_smooth || "";
-  $("fWorkStart").value = (r.work_start || "").slice(0,5);
-  $("fWorkEnd").value = (r.work_end || "").slice(0,5); $("fHasilPerMenit").value = r.hasil_per_menit ? fmtNum(r.hasil_per_menit) : "";
+$("fHasilPerMenit").value = r.hasil_per_menit ? fmtNum(r.hasil_per_menit) : "";
   setNumberField("fIncoming", r.incoming_qty);
   setNumberField("fAdditional", r.additional_qty);
   setNumberField("fGood", r.good_qty);
@@ -1645,8 +1640,6 @@ $("reportForm").addEventListener("submit", async (event) => {
     incoming_qty: n.incoming,
     additional_qty: n.additional,
     good_qty: n.good,
-    work_start: $("fWorkStart").value || null,
-    work_end: $("fWorkEnd").value || null,
     hasil_per_menit: parseNum($("fHasilPerMenit")?.value),
     reject_qty: n.reject,
     remaining_qty: n.sisa,
