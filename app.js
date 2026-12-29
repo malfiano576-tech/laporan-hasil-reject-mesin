@@ -608,7 +608,7 @@ function normalizeReport(r) {
     speed_smooth: Number(r.speed_smooth || 0),
     work_start: r.work_start || "",
     work_end: r.work_end || "",
-    hasil_per_jam: Number(r.hasil_per_jam || 0),
+    hasil_per_jam: Number(r.hasil_per_jam || 0), hasil_per_menit: (r.hasil_per_menit == null || r.hasil_per_menit === "") ? Number(r.hasil_per_jam || 0) : Number(r.hasil_per_menit || 0),
     incoming_qty: incoming,
     additional_qty: additional,
     remaining_qty: sisa,
@@ -1132,7 +1132,7 @@ function reportCardHtml(r) {
       <div>Jenis lem<b>${escapeHtml(r.glue_type || "-")}</b></div>
       <div>Suhu lem<b>${fmtNum(r.glue_temperature)} °C</b></div>
       ${r.speed_smooth ? `<div>SPD lancar<b>${fmtNum(r.speed_smooth)}</b></div>` : ""}
-      ${r.hasil_per_jam ? `<div>Hasil per jam<b>${fmtNum(r.hasil_per_jam)} / jam</b></div>` : ""}
+      ${r.hasil_per_menit ? `<div>Hasil per menit<b>${fmtNum(r.hasil_per_menit)} / menit</b></div>` : ""}
       <div class="kvCat kvIncoming">Barang datang<b>${fmtNum(r.incoming_qty)}</b></div>
       <div class="kvCat kvAdditional">Tambahan bahan datang<b>${fmtNum(r.additional_qty)}</b></div>
       <div class="kvCat kvGood">Hasil produksi<b>${fmtNum(r.good_qty)}</b></div>
@@ -1225,14 +1225,6 @@ function cleanRejectDetails() {
 function rejectDetailTotal() {
   return cleanRejectDetails().reduce((sum, d) => sum + d.qty, 0);
 }
-function hasilPerJamCalc(good) {
-  const a = $("fWorkStart")?.value, b = $("fWorkEnd")?.value;
-  if (!a || !b || !good) return 0;
-  const [ah, am] = a.split(":").map(Number), [bh, bm] = b.split(":").map(Number);
-  let mins = (bh * 60 + bm) - (ah * 60 + am);
-  if (mins <= 0) mins += 24 * 60;
-  return Math.round((good / (mins / 60)) * 100) / 100;
-}
 function updateFormCalc() {
   const n = formNumbers();
   const sisa = calcSisa(n.incoming, n.additional, n.good, n.reject);
@@ -1242,8 +1234,8 @@ function updateFormCalc() {
   $("sisaFormula").textContent =
     `Otomatis terisi: ${fmtNum(n.incoming)} + ${fmtNum(n.additional)} − ${fmtNum(n.good)} − ${fmtNum(n.reject)} = ${fmtNum(sisa)}`;
   $("sisaBox").classList.toggle("negative", sisa < 0);
-  const hpj = hasilPerJamCalc(n.good);
-  if ($("fHasilPerJam")) $("fHasilPerJam").value = hpj ? fmtNum(hpj) + " / jam" : "";
+  
+  
   const totalBox = $("rejectTotal");
   totalBox.classList.toggle("bad", belum < 0);
   totalBox.innerHTML =
@@ -1482,7 +1474,7 @@ function resetForm() {
   $("fGlueTemp").value = "0";
   $("fSpeedSmooth").value = "";
   $("fWorkStart").value = "";
-  $("fWorkEnd").value = "";
+  $("fWorkEnd").value = ""; $("fHasilPerMenit").value = "";
   setNumberField("fIncoming", 0);
   setNumberField("fAdditional", 0);
   setNumberField("fGood", 0);
@@ -1527,7 +1519,7 @@ function resetAfterSave(saved) {
   $("fGlueTemp").value = "0";
   $("fSpeedSmooth").value = "";
   $("fWorkStart").value = "";
-  $("fWorkEnd").value = "";
+  $("fWorkEnd").value = ""; $("fHasilPerMenit").value = "";
   setNumberField("fIncoming", saved.status === "selesai" ? 0 : (saved.remaining_qty || 0));
   setNumberField("fAdditional", 0);
   setNumberField("fGood", 0);
@@ -1559,7 +1551,7 @@ function startEdit(id) {
   $("fGlueTemp").value = r.glue_temperature || 0;
   $("fSpeedSmooth").value = r.speed_smooth || "";
   $("fWorkStart").value = (r.work_start || "").slice(0,5);
-  $("fWorkEnd").value = (r.work_end || "").slice(0,5);
+  $("fWorkEnd").value = (r.work_end || "").slice(0,5); $("fHasilPerMenit").value = r.hasil_per_menit ? fmtNum(r.hasil_per_menit) : "";
   setNumberField("fIncoming", r.incoming_qty);
   setNumberField("fAdditional", r.additional_qty);
   setNumberField("fGood", r.good_qty);
@@ -1655,7 +1647,7 @@ $("reportForm").addEventListener("submit", async (event) => {
     good_qty: n.good,
     work_start: $("fWorkStart").value || null,
     work_end: $("fWorkEnd").value || null,
-    hasil_per_jam: hasilPerJamCalc(n.good),
+    hasil_per_menit: parseNum($("fHasilPerMenit")?.value),
     reject_qty: n.reject,
     remaining_qty: n.sisa,
     has_next_additional: hasNextAdditional,
@@ -1734,7 +1726,7 @@ $("reportForm").addEventListener("submit", async (event) => {
           : `✓ Laporan ${saved.product} shift ${saved.shift} tersimpan satu kali. Menu angka 0 untuk tambahan berikutnya.`;
     $("reportForm").scrollIntoView({ behavior: "smooth", block: "start" });
   } catch (err) {
-    const migrationHint = /column|schema cache|client_request_id|material_type|glue_|incoming_qty|additional_qty|has_next_additional/i.test(err.message || "")
+    const migrationHint = /column|schema cache|client_request_id|material_type|glue_|incoming_qty|hasil_per_menit|additional_qty|has_next_additional/i.test(err.message || "")
       ? " Database mungkin belum menjalankan migration-monitoring-folder-glue.sql."
       : "";
     $("formError").textContent = "Gagal menyimpan: " + err.message + migrationHint;
