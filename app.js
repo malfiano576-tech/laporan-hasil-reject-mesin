@@ -605,6 +605,7 @@ function normalizeReport(r) {
     material_type: r.material_type || "",
     glue_type: r.glue_type || "",
     glue_temperature: Number(r.glue_temperature || 0),
+    speed_smooth: Number(r.speed_smooth || 0),
     incoming_qty: incoming,
     additional_qty: additional,
     remaining_qty: sisa,
@@ -685,12 +686,19 @@ function renderRememberedGoods() {
         if (!$("fMaterial").value.trim()) $("fMaterial").value = last.material_type || "";
         if (!$("fGlue").value.trim()) $("fGlue").value = last.glue_type || "";
         if (!Number($("fGlueTemp").value)) $("fGlueTemp").value = last.glue_temperature || 0;
+        if (!Number($("fSpeedSmooth").value)) $("fSpeedSmooth").value = last.speed_smooth || "";
       }
       renderRememberedGoods();
       updateFormCalc();
     })
   );
   const suggestions = [...new Set([...PRESET_CAUSES, ...causes.map((c) => c.cause)])].sort();
+  const sug = (values) => [...new Set(values.map((v) => String(v || "").trim()).filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b, "id"))
+    .map((v) => `<option value="${escapeHtml(v)}">`).join("");
+  $("sugProduct").innerHTML = sug(reports.map((r) => r.product));
+  $("sugMaterial").innerHTML = sug(reports.map((r) => r.material_type));
+  $("sugGlue").innerHTML = sug(reports.map((r) => r.glue_type));
   $("causeSuggestions").innerHTML = suggestions
     .map((c) => `<option value="${escapeHtml(c)}">`).join("");
 }
@@ -1120,6 +1128,7 @@ function reportCardHtml(r) {
       <div>Jenis bahan<b>${escapeHtml(r.material_type || "-")}</b></div>
       <div>Jenis lem<b>${escapeHtml(r.glue_type || "-")}</b></div>
       <div>Suhu lem<b>${fmtNum(r.glue_temperature)} °C</b></div>
+      ${r.speed_smooth ? `<div>SPD lancar<b>${fmtNum(r.speed_smooth)}</b></div>` : ""}
       <div class="kvCat kvIncoming">Barang datang<b>${fmtNum(r.incoming_qty)}</b></div>
       <div class="kvCat kvAdditional">Tambahan bahan datang<b>${fmtNum(r.additional_qty)}</b></div>
       <div class="kvCat kvGood">Hasil produksi<b>${fmtNum(r.good_qty)}</b></div>
@@ -1457,6 +1466,7 @@ function resetForm() {
   $("fMaterial").value = "";
   $("fGlue").value = "";
   $("fGlueTemp").value = "0";
+  $("fSpeedSmooth").value = "";
   setNumberField("fIncoming", 0);
   setNumberField("fAdditional", 0);
   setNumberField("fGood", 0);
@@ -1499,6 +1509,7 @@ function resetAfterSave(saved) {
   $("fMaterial").value = saved.status === "selesai" ? "" : (saved.material_type || "");
   $("fGlue").value = saved.status === "selesai" ? "" : (saved.glue_type || "");
   $("fGlueTemp").value = "0";
+  $("fSpeedSmooth").value = "";
   setNumberField("fIncoming", saved.status === "selesai" ? 0 : (saved.remaining_qty || 0));
   setNumberField("fAdditional", 0);
   setNumberField("fGood", 0);
@@ -1528,6 +1539,7 @@ function startEdit(id) {
   $("fMaterial").value = r.material_type || "";
   $("fGlue").value = r.glue_type || "";
   $("fGlueTemp").value = r.glue_temperature || 0;
+  $("fSpeedSmooth").value = r.speed_smooth || "";
   setNumberField("fIncoming", r.incoming_qty);
   setNumberField("fAdditional", r.additional_qty);
   setNumberField("fGood", r.good_qty);
@@ -1617,6 +1629,7 @@ $("reportForm").addEventListener("submit", async (event) => {
     material_type: $("fMaterial").value.trim(),
     glue_type: $("fGlue").value.trim(),
     glue_temperature: glueTemp,
+    speed_smooth: Number($("fSpeedSmooth").value || 0),
     incoming_qty: n.incoming,
     additional_qty: n.additional,
     good_qty: n.good,

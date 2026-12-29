@@ -143,22 +143,26 @@
           </label>
 
           <label>Barang
-            <input id="fProduct" type="text" autocomplete="off" placeholder="Pilih barang tercatat atau ketik barang baru">
+            <input id="fProduct" type="text" autocomplete="off" list="sugProduct" placeholder="Pilih barang tercatat atau ketik barang baru">
           </label>
           <div class="hint"><strong>Barang yang sudah pernah tercatat — tetap diingat, tidak dihapus:</strong></div>
           <div id="rememberedGoods" class="rememberedGoods"></div>
 
           <label>Jenis bahan
-            <input id="fMaterial" type="text" autocomplete="off" placeholder="Isi jenis bahan">
+            <input id="fMaterial" type="text" autocomplete="off" list="sugMaterial" placeholder="Isi jenis bahan">
           </label>
           <label>Jenis lem
-            <input id="fGlue" type="text" autocomplete="off" placeholder="Isi jenis lem">
+            <input id="fGlue" type="text" autocomplete="off" list="sugGlue" placeholder="Isi jenis lem">
           </label>
           <label>Suhu lem
             <span class="unitWrap">
               <input id="fGlueTemp" type="number" min="0" step="0.1" inputmode="decimal" value="0">
               <span class="unit">°C</span>
             </span>
+          </label>
+
+          <label>SPD lancar di angka berapa
+            <input id="fSpeedSmooth" type="number" min="0" step="0.1" inputmode="decimal" placeholder="0">
           </label>
 
           <label class="catField catIncoming">Barang datang
@@ -182,7 +186,7 @@
             <legend>Fitur reject — keterangan reject</legend>
             <div id="rejectRows"></div>
             <button id="addRejectBtn" class="btn addReject" type="button">＋ Tambah keterangan reject</button>
-            <datalist id="causeSuggestions"></datalist>
+            <datalist id="causeSuggestions"></datalist><datalist id="sugProduct"></datalist><datalist id="sugMaterial"></datalist><datalist id="sugGlue"></datalist>
             <div id="rejectTotal" class="rejectTotal"></div>
             <p class="hint">Contoh: lem tidak menempel, lipatan miring, sobek, kotor. Isi jumlahnya masing-masing.</p>
             <p id="causeError" class="error" role="alert"></p>
