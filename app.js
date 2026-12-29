@@ -1476,27 +1476,13 @@ function resetAfterSave(saved) {
   clearDraftPhotos();
   clientRequestId = newClientRequestId();
   setNextAdditional(false);
-  if (saved.status === "selesai") {
-    $("fProduct").value = "";
-    $("fMaterial").value = "";
-    $("fGlue").value = "";
-    $("fGlueTemp").value = "0";
-    setNumberField("fIncoming", 0);
-  } else if (saved.remaining_qty > 0) {
-    $("fProduct").value = saved.product;
-    $("fMaterial").value = saved.material_type || "";
-    $("fGlue").value = saved.glue_type || "";
-    $("fGlueTemp").value = saved.glue_temperature || 0;
-    setNumberField("fIncoming", saved.remaining_qty);
-  } else {
-    // Sisa 0 tetapi ada tambahan berikutnya: barang/jenis tetap,
-    // angka menu 0 untuk mengisi tambahan.
-    $("fProduct").value = saved.product;
-    $("fMaterial").value = saved.material_type || "";
-    $("fGlue").value = saved.glue_type || "";
-    $("fGlueTemp").value = saved.glue_temperature || 0;
-    setNumberField("fIncoming", 0);
-  }
+  // Setelah simpan semua angka kembali 0, kecuali barang sisa yang
+  // menjadi barang datang berikutnya; riwayat tetap menyimpan angka asli.
+  $("fProduct").value = saved.status === "selesai" ? "" : saved.product;
+  $("fMaterial").value = saved.status === "selesai" ? "" : (saved.material_type || "");
+  $("fGlue").value = saved.status === "selesai" ? "" : (saved.glue_type || "");
+  $("fGlueTemp").value = "0";
+  setNumberField("fIncoming", saved.status === "selesai" ? 0 : (saved.remaining_qty || 0));
   setNumberField("fAdditional", 0);
   setNumberField("fGood", 0);
   setNumberField("fReject", 0);
