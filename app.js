@@ -29,6 +29,7 @@ let hasNextAdditional = false;
 let rejectDetails = [{ name: "", qty: 0 }];
 let saving = false;
 let clientRequestId = newClientRequestId();
+let savedLock = false; // anti-spam: tombol simpan dikunci setelah tersimpan
 let loadInFlight = null;
 let sessionHandling = null;
 const DEFAULT_MACHINE = "Rolam 1100 LC-S";
@@ -1428,7 +1429,23 @@ function clearDraftPhotos() {
 }
 function setNumberField(id, value) { $(id).value = fmtNum(value); }
 
+
+function setSavedLock(lock) {
+  savedLock = lock;
+  const btn = $("saveBtn");
+  if (!btn) return;
+  btn.disabled = lock;
+  btn.textContent = lock ? "Sudah tersimpan" : "Simpan laporan";
+}
+$("reportForm").addEventListener("input", () => {
+  if (savedLock) setSavedLock(false);
+});
+$("reportForm").addEventListener("change", () => {
+  if (savedLock) setSavedLock(false);
+});
+
 function resetForm() {
+  savedLock = false;
   $("reportForm").reset();
   $("editingId").value = "";
   $("formTitle").textContent = "Isi laporan";
@@ -1493,9 +1510,11 @@ function resetAfterSave(saved) {
   $("formError").textContent = "";
   $("causeError").textContent = "";
   updateFormCalc();
+  setSavedLock(true);
 }
 
 function startEdit(id) {
+  savedLock = false;
   const r = reports.find((x) => x.id === id);
   if (!r || !canEdit(r)) return;
   $("editingId").value = r.id;
@@ -1532,7 +1551,7 @@ function startEdit(id) {
 
 $("reportForm").addEventListener("submit", async (event) => {
   event.preventDefault();
-  if (saving) return; // simpan cukup sekali
+  if (saving || savedLock) return; // simpan cukup sekali, anti-spam
   $("formError").textContent = "";
   $("causeError").textContent = "";
   $("formOk").textContent = "";
