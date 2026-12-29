@@ -309,8 +309,15 @@ function clearCache(userId) {
 function lockOperatorName() {
   const el = $("fOperator");
   if (!el || !profile) return;
-  el.readOnly = true;
+  const admin = profile.role === "admin";
+  el.readOnly = !admin;
   if (!$("editingId")?.value) el.value = profile.nama || "";
+  const hint = $("operatorNameHint");
+  if (hint) {
+    hint.textContent = admin
+      ? "Admin boleh mengganti nama operator di laporan ini. Operator biasa terkunci nama panggilannya sendiri."
+      : "Nama panggilan terkunci sesuai akunmu, tidak bisa diganti nama orang lain.";
+  }
 }
 function applyProfileUi() {
   showOnly("appBox");

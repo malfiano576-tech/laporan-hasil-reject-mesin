@@ -1,5 +1,6 @@
 -- Kunci nama operator: satu orang hanya bisa laporan dengan satu nama
--- yang sama, yaitu nama akunnya yang disetujui admin saat mendaftar.
+-- yang sama, yaitu nama panggilan yang dimasukkan saat mendaftar.
+-- Admin dikecualikan dan boleh laporan atas nama operator lain.
 -- Berlaku untuk laporan Folder Glue, laporan TJ-1060B, dan riwayat menu
 -- TJ-1060B. Riwayat lama tidak diubah; aturan ini berlaku saat laporan
 -- baru disimpan atau laporan diubah.
@@ -10,12 +11,20 @@ language plpgsql security definer set search_path = public
 as $$
 declare
   v_nama text;
+  v_role text;
 begin
-  select nama into v_nama from public.profiles where id = new.operator_id;
+  select nama, role into v_nama, v_role
+    from public.profiles where id = new.operator_id;
   if v_nama is null or trim(v_nama) = '' then
-    raise exception 'Nama operator akun ini belum disetujui admin';
+    raise exception 'Nama panggilan akun ini belum ada';
   end if;
-  new.operator_name := trim(v_nama);
+  if v_role = 'admin' then
+    -- Admin dikecualikan: boleh laporan atas nama operator lain.
+    new.operator_name := coalesce(nullif(trim(coalesce(new.operator_name, '')), ''), trim(v_nama));
+  else
+    -- Setiap email operator hanya satu nama panggilan, terkunci.
+    new.operator_name := trim(v_nama);
+  end if;
   return new;
 end;
 $$;
