@@ -30,7 +30,7 @@ create table if not exists public.profiles (
   id uuid primary key references auth.users (id) on delete cascade,
   email text,
   nama text not null check (length(trim(nama)) > 0),
-  role text not null default 'operator' check (role in ('admin', 'operator')),
+  role text not null default 'operator' check (role in ('admin', 'operator', 'teknisi', 'teknisi_fg')),
   status text not null default 'pending'
     check (status in ('pending', 'approved', 'rejected')),
   shift_default text check (shift_default in ('pagi', 'malam')),
@@ -90,7 +90,7 @@ begin
   ) then
     alter table public.profiles
       add constraint profiles_role_check
-      check (role in ('admin', 'operator'));
+      check (role in ('admin', 'operator', 'teknisi', 'teknisi_fg'));
   end if;
 end;
 $$;
@@ -374,7 +374,7 @@ create index if not exists reports_status_idx
 -- ---------- Fungsi bantu RLS ----------
 -- is_member()/is_approved_member(): hanya pengguna yang SUDAH DISETUJUI
 -- admin. Akun pending/rejected mengembalikan false.
-create or replace function public.is_approved_member()
+create or replace function public.is_fg_teknisi() returns boolean language sql stable security definer set search_path to 'public' as $$ select exists(select 1 from public.profiles where id = auth.uid() and status = 'approved' and role = 'teknisi_fg'); $$; grant execute on function public.is_fg_teknisi() to authenticated; create or replace function public.is_approved_member()
 returns boolean
 language sql stable security definer set search_path = public
 as $$
@@ -408,7 +408,7 @@ as $$
   select public.is_approved_member() and exists (
     select 1 from public.reports r
     where r.id = p_report_id
-      and (r.operator_id = auth.uid() or public.is_admin())
+      and (r.operator_id = auth.uid() or public.is_admin() or public.is_fg_teknisi())
   );
 $$;
 
@@ -581,7 +581,7 @@ create policy reports_update_admin on public.reports
 
 -- Hanya admin approved yang bisa menghapus laporan.
 drop policy if exists reports_delete_admin on public.reports;
-create policy reports_delete_admin on public.reports
+drop policy if exists reports_update_fg_teknisi on public.reports; create policy reports_update_fg_teknisi on public.reports for update to authenticated using (public.is_fg_teknisi()) with check (public.is_fg_teknisi()); create policy reports_delete_admin on public.reports
   for delete to authenticated
   using (public.is_admin());
 
